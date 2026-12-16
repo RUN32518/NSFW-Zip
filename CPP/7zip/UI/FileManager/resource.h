@@ -113,6 +113,7 @@
 #define IDM_OPTIONS              900
 #define IDM_BENCHMARK            901
 #define IDM_BENCHMARK2           902
+#define IDM_VAULT                903
 #define IDM_TEMP_DIR             910
 
 #define IDM_HELP_CONTENTS        960

@@ -1,6 +1,9 @@
 // ExtractCallback.cpp
 
 #include "StdAfx.h"
+#ifdef NSFWZIP_PLANNER
+#include "Desktop.h"
+#endif
 
 #include "../../../Common/ComTry.h"
 #include "../../../Common/IntToString.h"
@@ -374,6 +377,17 @@ void SetExtractErrorMessage(Int32 opRes, Int32 encrypted, const wchar_t *fileNam
 
 Z7_COM7F_IMF(CExtractCallbackImp::SetOperationResult(Int32 opRes, Int32 encrypted))
 {
+#ifdef NSFWZIP_PLANNER
+  if (NDesk::allowSkip && PasswordWasAsked && (opRes==NArchive::NExtract::NOperationResult::kWrongPassword ||
+      (encrypted && (opRes==NArchive::NExtract::NOperationResult::kDataError ||
+       opRes==NArchive::NExtract::NOperationResult::kCRCError))))
+  {
+    NDesk::retry=true;
+    NDesk::retryMessage.Empty();
+    SetExtractErrorMessage(opRes,encrypted,_currentFilePath,NDesk::retryMessage);
+    return E_ABORT;
+  }
+#endif
   switch (opRes)
   {
     case NArchive::NExtract::NOperationResult::kOK:
@@ -652,6 +666,14 @@ void CExtractCallbackImp::Add_ArchiveName_Error()
 
 HRESULT CExtractCallbackImp::ExtractResult(HRESULT result)
 {
+#ifdef NSFWZIP_PLANNER
+  if (NDesk::zip && PasswordWasAsked && result == HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION))
+  {
+    NDesk::retry = true;
+    NDesk::retryMessage = NError::MyFormatMessage(result);
+  }
+  if (NDesk::skip || NDesk::retry) return E_ABORT;
+#endif
   #ifndef Z7_SFX
   ProgressDialog->Sync.Set_FilePath(L"");
   #endif

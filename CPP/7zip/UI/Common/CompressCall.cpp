@@ -253,10 +253,11 @@ static void ExtractGroupCommand(const UStringVector &arcPaths, UString &params, 
     ErrorMessageHRESULT(result);
 }
 
-void ExtractArchives(const UStringVector &arcPaths, const UString &outFolder, bool showDialog, bool elimDup, UInt32 writeZone)
+void ExtractArchives(const UStringVector &arcPaths, const UString &outFolder, bool showDialog, bool elimDup, UInt32 writeZone, UInt32 fileCP)
 {
   MY_TRY_BEGIN
   UString params ('x');
+  if (fileCP!=(UInt32)-1) { params += " -nzcp"; params.Add_UInt32(fileCP); }
   if (!outFolder.IsEmpty())
   {
     params += " -o";

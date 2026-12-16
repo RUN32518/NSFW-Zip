@@ -172,6 +172,7 @@ struct CTempFileInfo
 
 struct CFolderLink: public CTempFileInfo
 {
+  UInt32 Encoding = 0;
   bool IsVirtual; // == true (if archive was open via IInStream):
                   //    archive was open from another archive,
                   //    archive size meets the size conditions derived from g_RAM_Size.
@@ -922,6 +923,8 @@ public:
   int FindDir_InOperatedList(const CRecordVector<UInt32> &indices) const;
   void GetFilePaths(const CRecordVector<UInt32> &indices, UStringVector &paths) const;
   void ExtractArchives();
+  void EncodingMenu();
+  UInt32 NextEncoding = (UInt32)-1;
   void TestArchives();
 
   void Get_ZoneId_Stream_from_ParentFolders(CByteBuffer &buf);

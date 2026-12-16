@@ -1,6 +1,13 @@
 // ZipHandler.cpp
 
 #include "StdAfx.h"
+#ifdef _WIN32
+typedef UINT (WINAPI *NZPage)(const char *const *, unsigned);
+static NZPage NZGetPage()
+{
+  return Z7_GET_PROC_ADDRESS(NZPage, GetModuleHandleW(NULL), "NZCodePage");
+}
+#endif
 
 #include "../../../Common/ComTry.h"
 #include "../../../Common/StringConvert.h"
@@ -776,6 +783,29 @@ Z7_COM7F_IMF(CHandler::Open(IInStream *inStream,
     // m_Archive.Disable_VolsRead = _force_OpenSeq;
     // m_Archive.Disable_FindMarker = _force_OpenSeq;
     HRESULT res = m_Archive.Open(inStream, maxCheckStartPosition, callback, m_Items);
+    #ifdef _WIN32
+    if (res == S_OK && !_forceCodePage)
+    if (NZPage page = NZGetPage())
+    {
+      const char *sample[96] = {};
+      unsigned count = 0;
+      FOR_VECTOR(i, m_Items)
+      {
+        const CItem &item = m_Items[i];
+        if (item.IsUtf8() || item.Name.IsAscii()) continue;
+        bool unicode = false;
+        const CObjectVector<CExtraSubBlock> &extra = item.GetMainExtra().SubBlocks;
+        FOR_VECTOR(j, extra)
+          if (extra[j].ID == NFileHeader::NExtraID::kIzUnicodeName && extra[j].CheckIzUnicode(item.Name))
+            unicode = true;
+        if (!unicode) sample[count++] = item.Name;
+        if (count == Z7_ARRAY_SIZE(sample)) break;
+      }
+      const UINT cp = page(sample,count);
+      if (cp == (UINT)-1) res = E_ABORT;
+      else if (cp) { _forceCodePage = true; _specifiedCodePage = cp; }
+    }
+    #endif
     if (res != S_OK)
     {
       m_Items.Clear();
@@ -1109,7 +1139,15 @@ HRESULT CZipDecoder::Decode(
         else
 #endif
         {
-          UnicodeStringToMultiByte2(charPassword, (LPCOLESTR)password, CP_ACP);
+          UINT cp = CP_ACP;
+          #ifdef _WIN32
+          if (NZPage page = NZGetPage()) cp = page(NULL,0);
+          #endif
+          UnicodeStringToMultiByte2(charPassword, (LPCOLESTR)password, cp);
+          #ifdef _WIN32
+          if (cp && MultiByteToUnicodeString(charPassword, cp) != (LPCOLESTR)password)
+            return HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION);
+          #endif
         }
         /*
         if (wzAesMode || pkAesMode)

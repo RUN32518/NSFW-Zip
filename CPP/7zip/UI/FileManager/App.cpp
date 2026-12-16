@@ -1,6 +1,7 @@
 // App.cpp
 
 #include "StdAfx.h"
+#include "Desktop.h"
 
 #include "resource.h"
 #include "OverwriteDialogRes.h"
@@ -269,6 +270,16 @@ void CApp::ReloadToolbars()
       for (i = 0; i < Z7_ARRAY_SIZE(g_StandardButtons); i++)
         AddButton(_buttonsImageList, _toolBar, g_StandardButtons[i], ShowButtonsLables, LargeButtons);
 
+    if (ShowStandardToolbar)
+    {
+      TBBUTTON b = {};
+      b.iBitmap=I_IMAGENONE;
+      b.idCommand=kMenuCmdID_Toolbar_Encoding;
+      b.fsState=TBSTATE_ENABLED;
+      b.fsStyle=BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+      b.iString=(INT_PTR)NDesk::Tr(L"编码 ▼",L"Encoding ▼");
+      _toolBar.AddButton(1,&b);
+    }
     _toolBar.AutoSize();
   }
 }

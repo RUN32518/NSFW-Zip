@@ -1,6 +1,7 @@
 // MyLoadMenu.cpp
 
 #include "StdAfx.h"
+#include "Desktop.h"
 
 #include "../../../Windows/FileDir.h"
 #include "../../../Windows/Menu.h"
@@ -233,6 +234,8 @@ static void MyChangeMenu(HMENU menuLoc, unsigned menuID, unsigned level, unsigne
             newString.DeleteFrom(tabPos);
           newString += (langID == IDM_OPEN_INSIDE_ONE ? " *" : " #");
         }
+        else if (langID == IDM_VAULT)
+          newString=NDesk::Tr(L"密码管理器...",L"Password Manager...");
         else if (langID == IDM_BENCHMARK2)
         {
           LangString_OnlyFromLangFile(IDM_BENCHMARK, newString);
@@ -913,6 +916,7 @@ bool OnMenuCommand(HWND hWnd, unsigned id)
 
     // Tools
     case IDM_OPTIONS: OptionsDialog(hWnd, g_hInstance); break;
+    case IDM_VAULT: NDesk::Manager(hWnd); break;
           
     case IDM_BENCHMARK: MyBenchmark(false); break;
     case IDM_BENCHMARK2: MyBenchmark(true); break;

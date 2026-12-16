@@ -142,7 +142,8 @@ BEGIN
   END
   POPUP "&Tools" MY_MENUITEM_ID(IDM_TOOLS)
   BEGIN
-    MENUITEM "&Options...",                 IDM_OPTIONS
+      MENUITEM "&Options...",                 IDM_OPTIONS
+      MENUITEM "Password Manager...",         IDM_VAULT
     MY_MENUITEM_SEPARATOR
     MENUITEM "&Benchmark",                  IDM_BENCHMARK
   #ifdef UNDER_CE
@@ -285,6 +286,26 @@ END
 #include "MenuPage.rc"
 #include "MessagesDialog.rc"
 #include "OverwriteDialog.rc"
+#include "../FileManager/Desktop.rc"
+IDD_DESKTOP DIALOGEX 0,0,260,196
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_CAPTION
+CAPTION "Encoding"
+FONT 9,"Segoe UI"
+BEGIN
+  LTEXT "Filename encoding", IDT_FILE_CP,8,12,244,10
+  COMBOBOX IDC_FILE_CP,8,27,244,110,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+  CONTROL "Preview ambiguous filenames", IDC_PREVIEW,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,8,51,244,14
+  LTEXT "ZIP password encoding",IDT_PASSWORD_CP,8,83,244,10
+  COMBOBOX IDC_PASSWORD_CP,8,98,244,110,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+END
+IDD_PASSWORD_OPTIONS DIALOGEX 0,0,260,196
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_CAPTION
+CAPTION "Passwords"
+FONT 9,"Segoe UI"
+BEGIN
+  LTEXT "", IDT_VAULT_NOTE,8,12,244,44
+  PUSHBUTTON "Password Manager...",IDC_VAULT,8,63,125,18
+END
 #include "PasswordDialog.rc"
 #include "ProgressDialog2.rc"
 #include "PropertyName.rc"

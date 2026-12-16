@@ -1,6 +1,7 @@
 // Panel.cpp
 
 #include "StdAfx.h"
+#include "Desktop.h"
 
 #include <windowsx.h>
 
@@ -1005,6 +1006,19 @@ void CPanel::GetFilePaths(const CRecordVector<UInt32> &operatedIndices, UStringV
 }
 
 
+void CPanel::EncodingMenu()
+{
+  const bool opened = _parentFolders.Size()==1 && !_parentFolders.Front().IsVirtual;
+  const UInt32 cp=NDesk::ChooseCP(GetParent(),opened ? _parentFolders.Front().Encoding :
+      (NextEncoding==(UInt32)-1 ? NDesk::Read(L"FileCP") : NextEncoding));
+  if (cp==(UInt32)-1) return;
+  NextEncoding=cp;
+  if (!opened) return;
+  const UString path=fs2us(_parentFolders.Front().FilePath);
+  CloseOpenFolders();
+  BindToPathAndRefresh(path);
+}
+
 void CPanel::ExtractArchives()
 {
   if (!_parentFolders.IsEmpty())
@@ -1028,7 +1042,7 @@ void CPanel::ExtractArchives()
       out.Add_PathSepar();
       CContextMenuInfo ci;
       ci.Load();
-      ::ExtractArchives(files, out, true, false, ci.WriteZone);
+      ::ExtractArchives(files, out, true, false, ci.WriteZone, link.Encoding);
       return;
     }
     _panelCallback->OnCopy(false, false);

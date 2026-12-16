@@ -19,6 +19,7 @@
 #include "../FileManager/resourceGui.h"
 
 #include "ExtractDialog.h"
+#include "../FileManager/Desktop.h"
 #include "ExtractDialogRes.h"
 #include "ExtractRes.h"
 
@@ -154,7 +155,15 @@ bool CExtractDialog::OnInit()
   #endif
   
   #ifndef Z7_SFX
-  _passwordControl.Attach(GetItem(IDE_EXTRACT_PASSWORD));
+  _passwordControl.Attach(NDesk::EditOf(GetItem(IDE_EXTRACT_PASSWORD)));
+  NDesk::FillPasswords(GetItem(IDE_EXTRACT_PASSWORD));
+  SetItemText(IDC_VAULT,NDesk::Tr(L"管理...",L"Manage..."));
+  SetItemText(IDT_FILE_CP,NDesk::Tr(L"文件名编码",L"Filename encoding"));
+  SetItemText(IDT_PASSWORD_CP,NDesk::Tr(L"密码编码",L"Password encoding"));
+  NDesk::FillCP(GetItem(IDC_FILE_CP),false,NDesk::fileCP);
+  NDesk::FillCP(GetItem(IDC_PASSWORD_CP),true,NDesk::passwordCP);
+  ShowItem_Bool(IDC_PASSWORD_CP,ArcPath.IsEmpty() || NDesk::ZipPath(ArcPath));
+  ShowItem_Bool(IDT_PASSWORD_CP,ArcPath.IsEmpty() || NDesk::ZipPath(ArcPath));
   _passwordControl.SetText(Password);
   _passwordControl.SetPasswordChar(TEXT('*'));
   _pathName.Attach(GetItem(IDE_EXTRACT_NAME));
@@ -271,6 +280,10 @@ bool CExtractDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
     case IDB_EXTRACT_SET_PATH:
       OnButtonSetPath();
       return true;
+    case IDC_VAULT:
+      NDesk::Manager(*this);
+      NDesk::FillPasswords(GetItem(IDE_EXTRACT_PASSWORD));
+      return true;
     #ifndef Z7_SFX
     case IDX_EXTRACT_NAME_ENABLE:
       ShowItem_Bool(IDE_EXTRACT_NAME, IsButtonCheckedBool(IDX_EXTRACT_NAME_ENABLE));
@@ -286,8 +299,18 @@ bool CExtractDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
 }
 
 #ifdef NSFWZIP_PLANNER
+bool CExtractDialog::OnMessage(UINT msg, WPARAM wp, LPARAM lp)
+{
+  if (msg == WM_DRAWITEM && wp == IDE_EXTRACT_PASSWORD)
+    return NDesk::DrawPassword(*(const DRAWITEMSTRUCT *)lp);
+  return CModalDialog::OnMessage(msg, wp, lp);
+}
+
 bool CExtractDialog::OnCommand(unsigned code, unsigned id, LPARAM param)
 {
+  if (id==IDE_EXTRACT_PASSWORD && code==CBN_SELCHANGE)
+    ::PostMessageW(*this,WM_COMMAND,IDC_PICK_PASSWORD,0);
+  if (id==IDC_PICK_PASSWORD) { NDesk::PickPassword(*this,GetItem(IDE_EXTRACT_PASSWORD)); return true; }
   if (id == IDC_PLAN_MODE && code == CBN_SELCHANGE)
   {
     const bool ordinary = _mode.GetCurSel() == 0;
@@ -352,6 +375,8 @@ void CExtractDialog::OnOK()
 {
 #ifdef NSFWZIP_PLANNER
   PlanMode = (NPlan::Mode)_mode.GetCurSel();
+  NDesk::fileCP=NDesk::SelectedCP(GetItem(IDC_FILE_CP));
+  NDesk::passwordCP=NDesk::SelectedCP(GetItem(IDC_PASSWORD_CP));
 #endif
   #ifndef Z7_SFX
   int pathMode2 = kPathModeButtonsVals[_pathMode.GetCurSel()];

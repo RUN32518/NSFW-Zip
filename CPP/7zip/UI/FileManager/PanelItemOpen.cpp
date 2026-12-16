@@ -1,6 +1,7 @@
 // PanelItemOpen.cpp
 
 #include "StdAfx.h"
+#include "Desktop.h"
 
 #include "../../../Common/MyWindows.h"
 
@@ -475,11 +476,29 @@ HRESULT CPanel::OpenAsArc(IInStream *inStream,
   }
 
   folderLink.VirtualPath = virtualFilePath;
+  NDesk::archive=virtualFilePath.IsEmpty() ? fs2us(folderLink.FilePath) : virtualFilePath;
+  NDesk::zip=NDesk::ZipPath(NDesk::archive);
+  NDesk::fileCP=NextEncoding==(UInt32)-1 ? NDesk::Read(L"FileCP") : NextEncoding;
+  NDesk::passwordCP=NDesk::Read(L"PasswordCP");
+  NDesk::detected=0;
+  NextEncoding=(UInt32)-1;
 
   CFfpOpen ffp;
-  const HRESULT res = ffp.OpenFileFolderPlugin(inStream,
-      folderLink.FilePath.IsEmpty() ? us2fs(virtualFilePath) : folderLink.FilePath,
-      arcFormat, GetParent());
+  HRESULT res;
+  for (;;)
+  {
+    res = ffp.OpenFileFolderPlugin(inStream,
+        folderLink.FilePath.IsEmpty() ? us2fs(virtualFilePath) : folderLink.FilePath,
+        arcFormat, GetParent());
+    if (res != S_FALSE || !ffp.Encrypted || inStream)
+      break;
+    NDesk::retryMessage=NDesk::Tr(L"无法读取加密目录，请检查密码或压缩包。",
+        L"Cannot open encrypted headers. Check the password or archive.");
+    ffp.Encrypted = false;
+    ffp.Password.Empty();
+    ffp.ErrorMessage.Empty();
+  }
+  NDesk::retryMessage.Empty();
 
   openRes.Encrypted = ffp.Encrypted;
   openRes.ErrorMessage = ffp.ErrorMessage;
@@ -487,6 +506,7 @@ HRESULT CPanel::OpenAsArc(IInStream *inStream,
   RINOK(res)
  
   folderLink.Password = ffp.Password;
+  folderLink.Encoding = NDesk::fileCP ? NDesk::fileCP : NDesk::detected;
   folderLink.UsePassword = ffp.Encrypted;
 
   if (_folder)

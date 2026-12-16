@@ -110,7 +110,10 @@ AR_COMMON_OBJS = \
   $O\ItemNameUtils.obj \
   $O\OutStreamWithCRC.obj \
 
+LIBS = $(LIBS) crypt32.lib
 FM_OBJS = \
+  $O\Desktop.obj \
+  $O\Vault.obj \
   $O\EditDialog.obj \
   $O\ExtractCallback.obj \
   $O\FormatUtils.obj \

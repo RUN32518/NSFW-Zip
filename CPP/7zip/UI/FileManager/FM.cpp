@@ -1,6 +1,7 @@
 // FM.cpp
 
 #include "StdAfx.h"
+#include "Desktop.h"
 
 #include "../../../Common/MyWindows.h"
 
@@ -909,6 +910,7 @@ static void ExecuteCommand(UINT commandID)
   {
     case kMenuCmdID_Toolbar_Add: g_App.AddToArchive(); break;
     case kMenuCmdID_Toolbar_Extract: g_App.ExtractArchives(); break;
+    case kMenuCmdID_Toolbar_Encoding: g_App.GetFocusedPanel().EncodingMenu(); break;
     case kMenuCmdID_Toolbar_Test: g_App.TestArchives(); break;
   }
 }

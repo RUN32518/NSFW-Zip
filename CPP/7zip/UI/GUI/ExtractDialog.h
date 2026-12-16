@@ -52,6 +52,7 @@ class CExtractDialog: public NWindows::NControl::CModalDialog
   UString _suggestedBase;
   int _normalOverwrite = 0;
   bool _ordinary = true;
+  bool OnMessage(UINT msg, WPARAM wp, LPARAM lp) Z7_override;
   bool OnCommand(unsigned code, unsigned id, LPARAM param) Z7_override;
 #endif
   #endif

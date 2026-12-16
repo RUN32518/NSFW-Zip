@@ -1,6 +1,7 @@
 // GUI.cpp
 
 #include "StdAfx.h"
+#include "../FileManager/Desktop.h"
 
 #ifdef _WIN32
 #include "../../../../C/DllSecur.h"
@@ -150,6 +151,13 @@ static int Main2()
   }
 
   CArcCmdLineOptions options;
+  NDesk::fileCP=NDesk::Read(L"FileCP");
+  NDesk::passwordCP=NDesk::Read(L"PasswordCP");
+  if (commandStrings.Size()>1 && commandStrings[0]==L"x" && commandStrings[1].IsPrefixedBy("-nzcp"))
+  {
+    NDesk::fileCP=(UInt32)_wtoi(commandStrings[1].Ptr(5));
+    commandStrings.Delete(1);
+  }
   const NPlan::Mode plan = NPlan::Parse(commandStrings[0]);
   bool beside = true;
   if (plan != NPlan::Ordinary)

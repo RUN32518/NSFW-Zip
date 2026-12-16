@@ -16,6 +16,8 @@
 #include "Extract.h"
 #ifdef NSFWZIP_PLANNER
 #include "../GUI/PlannedExtract.h"
+#include "../FileManager/Desktop.h"
+#include "../FileManager/ExtractCallback.h"
 #endif
 #include "SetProperties.h"
 
@@ -183,6 +185,38 @@ static HRESULT DecompressArchive(
       return callback->ExtractResult(S_OK);
     }
   }
+
+#ifdef NSFWZIP_PLANNER
+  // The ordinary extractor opens (and can truncate) the output before it
+  // requests a password. Test one encrypted entry before touching disk.
+  if (!options.StdInMode && !options.TestMode && !options.StdOutMode)
+  {
+    FOR_VECTOR(j, realIndices)
+    {
+      const UInt32 index = realIndices[j];
+      bool encrypted = false;
+      if (Archive_GetItemBoolProp(archive, index, kpidEncrypted, encrypted) != S_OK || !encrypted)
+        continue;
+      CArchiveExtractCallback *probe = new CArchiveExtractCallback;
+      CMyComPtr<IArchiveExtractCallback> guard(probe);
+      probe->InitForMulti(false, options.PathMode, options.OverwriteMode, options.ZoneMode, false);
+      probe->InitBeforeNewArchive();
+      probe->Init(options.NtOptions, NULL, &arc, callbackFAE, false, true,
+          FString(), removePathParts, false, packSize);
+      CArchiveExtractCallback_Closer closeProbe(probe);
+      const HRESULT checked = archive->Extract(&index, 1, 1, guard);
+      if (checked == HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION) && NDesk::zip)
+      {
+        NDesk::retry = true;
+        NDesk::retryMessage = NError::MyFormatMessage(checked);
+      }
+      RINOK(checked)
+      RINOK(closeProbe.Close())
+      if (NDesk::retry || NDesk::skip) return E_ABORT;
+      break;
+    }
+  }
+#endif
 
   if (elimIsPossible)
   {
@@ -365,12 +399,39 @@ HRESULT Extract(
   bool thereAreNotOpenArcs = false;
 #ifdef NSFWZIP_PLANNER
   UString planErrors;
+  CExtractCallbackImp *desktop = static_cast<CExtractCallbackImp *>(extractCallback);
+  const UInt32 initialPasswordCP=NDesk::passwordCP;
+  NDesk::batch=multi;
+  NDesk::allowSkip=!options.StdInMode;
+  NDesk::reuse=false;
 #endif
   
   for (i = 0; i < numArcs; i++)
   {
     if (skipArcs[i])
       continue;
+#ifdef NSFWZIP_PLANNER
+    NDesk::archive=arcPaths[i];
+    NDesk::zip=NDesk::ZipPath(arcPaths[i]);
+    NDesk::retryMessage.Empty();
+    if (i && !NDesk::reuse)
+    {
+      desktop->Password.Empty();
+      desktop->PasswordIsDefined=false;
+      NDesk::passwordCP=initialPasswordCP;
+    }
+    const UInt64 beforePackSize=totalPackSize;
+retryArchive:
+    if (NDesk::retry)
+    {
+      NDesk::reuse=false;
+      desktop->Password.Empty();
+      desktop->PasswordIsDefined=false;
+      totalPackSize=beforePackSize;
+    }
+    NDesk::retry=NDesk::skip=false;
+    desktop->PasswordWasAsked=false;
+#endif
 
     ecs->InitBeforeNewArchive();
 
@@ -444,6 +505,23 @@ HRESULT Extract(
     op.filePath = arcPath;
 
     HRESULT result = arcLink.Open_Strict(op, openCallback);
+#ifdef NSFWZIP_PLANNER
+    if (NDesk::skip)
+    {
+      planErrors+=NDesk::Tr(L"\u5df2\u8df3\u8fc7 ",L"Skipped ");
+      planErrors+=arcPath;
+      planErrors.Add_LF();
+      totalPackProcessed+=fi.Size;
+      continue;
+    }
+    if (result!=S_OK && result!=E_ABORT && desktop->PasswordWasAsked && desktop->PasswordIsDefined
+        && !options.StdInMode)
+    {
+      NDesk::retry=true;
+      NDesk::retryMessage=NDesk::Tr(L"\u65e0\u6cd5\u8bfb\u53d6\u52a0\u5bc6\u76ee\u5f55\uff0c\u8bf7\u68c0\u67e5\u5bc6\u7801\u6216\u538b\u7f29\u5305\u3002",L"Cannot open encrypted headers. Check the password or archive.");
+      goto retryArchive;
+    }
+#endif
 
     if (result == E_ABORT)
       return result;
@@ -569,6 +647,20 @@ HRESULT Extract(
       UString detail;
       const HRESULT planned = NPlan::ExtractPlanned(arcLink, arcPathsFull[i], arcPathsFull, options,
           fi.Size + arcLink.VolumesSize, faeCallback, ecs, detail);
+      if (planned == HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION) && NDesk::zip && desktop->PasswordWasAsked)
+      {
+        NDesk::retry = true;
+        NDesk::retryMessage = NError::MyFormatMessage(planned);
+      }
+      if (NDesk::retry) goto retryArchive;
+      if (NDesk::skip)
+      {
+        planErrors+=NDesk::Tr(L"\u5df2\u8df3\u8fc7 ",L"Skipped ");
+        planErrors+=arcPath;
+        planErrors.Add_LF();
+        totalPackProcessed+=fi.Size+arcLink.VolumesSize;
+        continue;
+      }
       if (planned == E_ABORT || planned == E_OUTOFMEMORY || planned == HRESULT_FROM_WIN32(ERROR_DISK_FULL))
         return planned;
       if (planned != S_OK)
@@ -586,7 +678,7 @@ HRESULT Extract(
     else
 #endif
     {
-      RINOK(DecompressArchive(
+      const HRESULT ordinaryResult=DecompressArchive(
           codecs,
           arcLink,
           fi.Size + arcLink.VolumesSize,
@@ -594,7 +686,19 @@ HRESULT Extract(
           options,
           calcCrc,
           extractCallback, faeCallback, ecs,
-          errorMessage, packProcessed))
+          errorMessage, packProcessed);
+#ifdef NSFWZIP_PLANNER
+      if (NDesk::retry) goto retryArchive;
+      if (NDesk::skip)
+      {
+        planErrors+=NDesk::Tr(L"\u5df2\u8df3\u8fc7 ",L"Skipped ");
+        planErrors+=arcPath;
+        planErrors.Add_LF();
+        totalPackProcessed+=fi.Size+arcLink.VolumesSize;
+        continue;
+      }
+#endif
+      RINOK(ordinaryResult)
     }
 
     if (!options.StdInMode)

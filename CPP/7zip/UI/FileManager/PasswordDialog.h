@@ -17,6 +17,8 @@ class CPasswordDialog: public NWindows::NControl::CModalDialog
   virtual bool OnButtonClicked(unsigned buttonID, HWND buttonHWND) Z7_override;
   void SetTextSpec();
   void ReadControls();
+  bool OnMessage(UINT msg, WPARAM wp, LPARAM lp) Z7_override;
+  bool OnCommand(unsigned code, unsigned id, LPARAM param) Z7_override;
 public:
   UString Password;
   bool ShowPassword;

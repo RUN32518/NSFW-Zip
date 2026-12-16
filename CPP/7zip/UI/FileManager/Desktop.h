@@ -1,0 +1,22 @@
+#pragma once
+#include "../../../Common/MyString.h"
+#include "DesktopRes.h"
+
+namespace NDesk {
+const wchar_t *Tr(const wchar_t *zh, const wchar_t *en);
+UInt32 Read(const wchar_t *name, UInt32 fallback = 0);
+bool Save(const wchar_t *name, UInt32 value);
+void FillCP(HWND box, bool password, UInt32 cp);
+UInt32 SelectedCP(HWND box);
+bool ZipPath(const UString &path);
+UInt32 ChooseCP(HWND owner, UInt32 current);
+extern UInt32 fileCP, passwordCP, detected;
+extern bool batch, reuse, skip, retry, allowSkip, zip;
+extern UString archive;
+extern UString retryMessage;
+void Manager(HWND owner);
+void FillPasswords(HWND combo);
+void PickPassword(HWND dialog, HWND combo);
+HWND EditOf(HWND combo);
+bool DrawPassword(const DRAWITEMSTRUCT &item);
+}

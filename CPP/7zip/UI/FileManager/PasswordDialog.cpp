@@ -3,6 +3,7 @@
 #include "StdAfx.h"
 
 #include "PasswordDialog.h"
+#include "Desktop.h"
 
 #ifdef Z7_LANG
 #include "LangUtils.h"
@@ -34,14 +35,50 @@ bool CPasswordDialog::OnInit()
   LangSetWindowText(*this, IDD_PASSWORD);
   LangSetDlgItems(*this, kLangIDs, Z7_ARRAY_SIZE(kLangIDs));
   #endif
-  _passwordEdit.Attach(GetItem(IDE_PASSWORD_PASSWORD));
+  using namespace NDesk;
+  HWND box=GetItem(IDE_PASSWORD_PASSWORD);
+  _passwordEdit.Attach(EditOf(box));
+  FillPasswords(box);
+  SetItemText(IDC_VAULT,Tr(L"密码管理器...",L"Password Manager..."));
+  SetItemText(IDT_PASSWORD_CP,Tr(L"密码编码",L"Password encoding"));
+  SetItemText(IDC_REUSE,Tr(L"将此密码用于本次剩余压缩包",L"Reuse for remaining archives"));
+  SetItemText(IDC_SKIP_ARCHIVE,Tr(L"跳过",L"Skip"));
+  SetItemText(IDT_ARCHIVE,retryMessage.IsEmpty()?archive:retryMessage+L"\r\n"+archive);
+  ShowItem_Bool(IDC_REUSE,batch);
+  ShowItem_Bool(IDC_SKIP_ARCHIVE,allowSkip);
+  ShowItem_Bool(IDT_PASSWORD_CP,zip);
+  ShowItem_Bool(IDC_PASSWORD_CP,zip);
+  FillCP(GetItem(IDC_PASSWORD_CP),true,passwordCP);
   CheckButton(IDX_PASSWORD_SHOW, ShowPassword);
   SetTextSpec();
-  return CModalDialog::OnInit();
+  CModalDialog::OnInit();
+  ::SetFocus(EditOf(box));
+  return false;
+}
+
+bool CPasswordDialog::OnMessage(UINT msg, WPARAM wp, LPARAM lp)
+{
+  if (msg == WM_DRAWITEM && wp == IDE_PASSWORD_PASSWORD)
+    return NDesk::DrawPassword(*(const DRAWITEMSTRUCT *)lp);
+  return CModalDialog::OnMessage(msg, wp, lp);
+}
+
+bool CPasswordDialog::OnCommand(unsigned code,unsigned id,LPARAM param)
+{
+  if (id==IDE_PASSWORD_PASSWORD && code==CBN_SELCHANGE)
+    ::PostMessageW(*this,WM_COMMAND,IDC_PICK_PASSWORD,0);
+  if (id==IDC_PICK_PASSWORD) { NDesk::PickPassword(*this,GetItem(IDE_PASSWORD_PASSWORD)); return true; }
+  return CModalDialog::OnCommand(code,id,param);
 }
 
 bool CPasswordDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
 {
+  if (buttonID == IDC_VAULT) {
+    NDesk::Manager(*this);
+    NDesk::FillPasswords(GetItem(IDE_PASSWORD_PASSWORD));
+    return true;
+  }
+  if (buttonID==IDC_SKIP_ARCHIVE && NDesk::allowSkip) {NDesk::skip=true;End(IDCANCEL);return true;}
   if (buttonID == IDX_PASSWORD_SHOW)
   {
     ReadControls();
@@ -54,5 +91,7 @@ bool CPasswordDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
 void CPasswordDialog::OnOK()
 {
   ReadControls();
+  NDesk::reuse=NDesk::batch && IsButtonCheckedBool(IDC_REUSE);
+  if (NDesk::zip) NDesk::passwordCP=NDesk::SelectedCP(GetItem(IDC_PASSWORD_CP));
   CModalDialog::OnOK();
 }
