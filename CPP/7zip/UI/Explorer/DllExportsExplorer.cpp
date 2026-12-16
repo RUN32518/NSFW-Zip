@@ -39,18 +39,12 @@
 #include "../FileManager/IFolder.h"
 
 #include "ContextMenu.h"
+#include "RegistryContextMenu.h"
 
-static LPCTSTR const k_ShellExtName = TEXT("7-Zip Shell Extension");
-static LPCTSTR const k_Approved = TEXT("Software\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Approved");
-
-// {23170F69-40C1-278A-1000-000100020000}
-static LPCTSTR const k_Clsid = TEXT("{23170F69-40C1-278A-1000-000100020000}");
-
+// Keep the binary class ID in sync with NSFWZIP_CLSID (covered by the COM test).
 Z7_DEFINE_GUID(CLSID_CZipContextMenu,
-    k_7zip_GUID_Data1,
-    k_7zip_GUID_Data2,
-    k_7zip_GUID_Data3_Common,
-    0x10, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00);
+    0xb17aaf26, 0x905b, 0x482a,
+    0xac, 0xab, 0xa9, 0x51, 0x7e, 0x06, 0x82, 0xd0);
 
 using namespace NWindows;
 
@@ -198,71 +192,20 @@ STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv)
 }
 
 
-static BOOL RegisterServer()
+static HRESULT RegisterServer(bool install)
 {
-  ODS("RegisterServer\r\n");
   FString modulePath;
   if (!NDLL::MyGetModuleFileName(modulePath))
-    return FALSE;
-  const UString modulePathU = fs2us(modulePath);
-  
-  CSysString s ("CLSID\\");
-  s += k_Clsid;
-  
-  {
-    NRegistry::CKey key;
-    if (key.Create(HKEY_CLASSES_ROOT, s, NULL, REG_OPTION_NON_VOLATILE, KEY_WRITE) != NOERROR)
-      return FALSE;
-    key.SetValue(NULL, k_ShellExtName);
-    NRegistry::CKey keyInproc;
-    if (keyInproc.Create(key, TEXT("InprocServer32"), NULL, REG_OPTION_NON_VOLATILE, KEY_WRITE) != NOERROR)
-      return FALSE;
-    keyInproc.SetValue(NULL, modulePathU);
-    keyInproc.SetValue(TEXT("ThreadingModel"), TEXT("Apartment"));
-  }
- 
-  #if !defined(_WIN64) && !defined(UNDER_CE)
-  if (IsItWindowsNT())
-  #endif
-  {
-    NRegistry::CKey key;
-    if (key.Create(HKEY_LOCAL_MACHINE, k_Approved, NULL, REG_OPTION_NON_VOLATILE, KEY_WRITE) == NOERROR)
-      key.SetValue(k_Clsid, k_ShellExtName);
-  }
-  
-  ODS("RegisterServer :: return TRUE");
-  return TRUE;
+    return SELFREG_E_CLASS;
+  return HRESULT_FROM_WIN32(SetContextMenuHandler(install, fs2us(modulePath)));
 }
 
 STDAPI DllRegisterServer(void)
 {
-  return RegisterServer() ? S_OK: SELFREG_E_CLASS;
-}
-
-static BOOL UnregisterServer()
-{
-  CSysString s ("CLSID\\");
-  s += k_Clsid;
-
-  RegDeleteKey(HKEY_CLASSES_ROOT, s + TEXT("\\InprocServer32"));
-  RegDeleteKey(HKEY_CLASSES_ROOT, s);
-
-  #if !defined(_WIN64) && !defined(UNDER_CE)
-  if (IsItWindowsNT())
-  #endif
-  {
-    HKEY hKey;
-    if (RegOpenKeyEx(HKEY_LOCAL_MACHINE, k_Approved, 0, KEY_SET_VALUE, &hKey) == NOERROR)
-    {
-      RegDeleteValue(hKey, k_Clsid);
-      RegCloseKey(hKey);
-    }
-  }
-
-  return TRUE;
+  return RegisterServer(true);
 }
 
 STDAPI DllUnregisterServer(void)
 {
-  return UnregisterServer() ? S_OK: SELFREG_E_CLASS;
+  return RegisterServer(false);
 }

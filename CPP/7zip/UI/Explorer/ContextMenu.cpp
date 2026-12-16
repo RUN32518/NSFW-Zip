@@ -1,6 +1,7 @@
 // ContextMenu.cpp
 
 #include "StdAfx.h"
+#include "../../../../C/NsfwZip.h"
 
 #include "../../../Common/ComTry.h"
 #include "../../../Common/IntToString.h"
@@ -253,9 +254,9 @@ Z7_COMWF_B CZipContextMenu::Initialize(LPCITEMIDLIST pidlFolder, LPDATAOBJECT da
 /////////////////////////////
 // IContextMenu
 
-static LPCSTR const kMainVerb = "SevenZip";
-static LPCSTR const kOpenCascadedVerb = "SevenZip.OpenWithType.";
-static LPCSTR const kCheckSumCascadedVerb = "SevenZip.Checksum";
+static LPCSTR const kMainVerb = "NSFWZip";
+static LPCSTR const kOpenCascadedVerb = "NSFWZip.OpenWithType.";
+static LPCSTR const kCheckSumCascadedVerb = "NSFWZip.Checksum";
 
 
 struct CContextMenuCommand
@@ -1015,7 +1016,7 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU hMenu, UINT indexMenu,
     CMenu menu;
     menu.Attach(hMenu);
     menuDestroyer.Disable();
-    MyAddSubMenu(_commandMap, kMainVerb, menu, indexMenu++, currentCommandID++, (UString)"7-Zip",
+    MyAddSubMenu(_commandMap, kMainVerb, menu, indexMenu++, currentCommandID++, (UString)NSFWZIP_NAME,
         popupMenu, // popupMenu.Detach(),
         bitmap);
   }
@@ -1186,7 +1187,7 @@ int CZipContextMenu::FindVerb(const UString &verb) const
 
 static UString Get7zFmPath()
 {
-  return fs2us(NWindows::NDLL::GetModuleDirPrefix()) + L"7zFM.exe";
+  return fs2us(NWindows::NDLL::GetModuleDirPrefix()) + NSFWZIP_WIDE(NSFWZIP_FM);
 }
 
 
@@ -1642,10 +1643,10 @@ Z7_COMWF_B CZipExplorerCommand::GetTitle(IShellItemArray *psiItemArray, LPWSTR *
   if (IsRoot)
   {
     LoadItems(psiItemArray);
-    name = "7-Zip"; //  "New"
+    name = NSFWZIP_NAME; //  "New"
   }
   else
-    name = "7-Zip item";
+    name = "NSFW-Zip item";
   
   if (!_commandMap_Cur.IsEmpty())
   {
@@ -1669,7 +1670,7 @@ Z7_COMWF_B CZipExplorerCommand::GetIcon(IShellItemArray * /* psiItemArray */, LP
   // return E_NOTIMPL;
   UString imageName = fs2us(NWindows::NDLL::GetModuleDirPrefix());
   // imageName += "7zG.exe";
-  imageName += "7-zip.dll";
+  imageName += NSFWZIP_SHELL;
   // imageName += ",190";
   return My_SHStrDupW(imageName, ppszIcon);
   // COM_TRY_END

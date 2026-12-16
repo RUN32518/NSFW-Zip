@@ -1,6 +1,7 @@
 // RegistryAssociations.cpp
 
 #include "StdAfx.h"
+#include "../../../../C/NsfwZip.h"
 
 #include "../../../Common/IntToString.h"
 #include "../../../Common/StringConvert.h"
@@ -21,10 +22,7 @@ static const TCHAR * const kClasses = TEXT("Software\\Classes\\");
 // static const TCHAR * const kShellNewKeyName = TEXT("ShellNew");
 // static const TCHAR * const kShellNewDataValueName = TEXT("Data");
 static const TCHAR * const kDefaultIconKeyName = TEXT("DefaultIcon");
-static const TCHAR * const kShellKeyName = TEXT("shell");
-static const TCHAR * const kOpenKeyName = TEXT("open");
-static const TCHAR * const kCommandKeyName = TEXT("command");
-static const char * const k7zipPrefix = "7-Zip.";
+static const char * const k7zipPrefix = NSFWZIP_NAME ".";
 
 static CSysString GetExtProgramKeyName(const CSysString &ext)
 {
@@ -90,77 +88,89 @@ bool CShellExtInfo::IsIt7Zip() const
   return ProgramKey.IsPrefixedBy_Ascii_NoCase(k7zipPrefix);
 }
 
+// The .extension key is shared with Explorer and every other archiver.
+// Keep the previous default on our own per-extension ProgID. Never delete
+// the shared key, its OpenWith list, or a different application's ProgID.
+static LPCTSTR const kPrevious = TEXT("PreviousProgID");
+
 LONG DeleteShellExtensionInfo(HKEY hkey, const CSysString &ext)
 {
-  // NSynchronization::CCriticalSectionLock lock(g_CriticalSection);
-  CKey rootKey;
-  rootKey.Attach(hkey);
-  LONG res = rootKey.RecurseDeleteKey(GetExtKeyPath(hkey, ext));
-  // then we delete only 7-Zip.* key.
-  rootKey.RecurseDeleteKey(GetFullKeyPath(hkey, GetExtProgramKeyName(ext)));
-  rootKey.Detach();
-  return res;
+  const CSysString id = GetExtProgramKeyName(ext);
+  const CSysString idPath = GetFullKeyPath(hkey, id);
+  CKey extKey;
+  LONG res = extKey.Open(hkey, GetExtKeyPath(hkey, ext), KEY_QUERY_VALUE | KEY_SET_VALUE);
+  if (res != ERROR_SUCCESS && res != ERROR_FILE_NOT_FOUND)
+    return res;
+  if (res == ERROR_SUCCESS)
+  {
+    CSysString current;
+    res = extKey.QueryValue(NULL, current);
+    if (res != ERROR_SUCCESS && res != ERROR_FILE_NOT_FOUND)
+      return res;
+    if (current == id)
+    {
+      CKey program;
+      CSysString previous;
+      res = program.Open(hkey, idPath, KEY_QUERY_VALUE);
+      if (res == ERROR_SUCCESS)
+        res = program.QueryValue(kPrevious, previous);
+      if (res == ERROR_FILE_NOT_FOUND)
+        res = extKey.DeleteValue(NULL);
+      else if (res == ERROR_SUCCESS)
+        res = extKey.SetValue(NULL, previous);
+      if (res != ERROR_SUCCESS)
+        return res;
+    }
+  }
+
+  CKey root;
+  root.Attach(hkey);
+  res = root.RecurseDeleteKey(idPath);
+  root.Detach();
+  return res == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : res;
 }
 
-LONG AddShellExtensionInfo(HKEY hkey,
-    const CSysString &ext,
-    const UString &programTitle,
-    const UString &programOpenCommand,
-    const UString &iconPath, int iconIndex
-    // , const void *shellNewData, int shellNewDataSize
-    )
+LONG AddShellExtensionInfo(HKEY hkey, const CSysString &ext,
+    const UString &programTitle, const UString &programOpenCommand,
+    const UString &iconPath, int iconIndex)
 {
-  LONG res = 0;
-  DeleteShellExtensionInfo(hkey, ext);
-  // NSynchronization::CCriticalSectionLock lock(g_CriticalSection);
-  CSysString programKeyName;
+  const CSysString id = GetExtProgramKeyName(ext);
+  CKey extKey, program;
+  LONG res = extKey.Create(hkey, GetExtKeyPath(hkey, ext));
+  if (res != ERROR_SUCCESS)
+    return res;
+  CSysString current;
+  const LONG query = extKey.QueryValue(NULL, current);
+  if (query != ERROR_SUCCESS && query != ERROR_FILE_NOT_FOUND)
+    return query;
+
+  res = program.Create(hkey, GetFullKeyPath(hkey, id));
+  if (res != ERROR_SUCCESS)
+    return res;
+  if (current != id)
   {
-    CSysString ext2 (ext);
-    if (iconIndex < 0)
-      ext2 = "*";
-    programKeyName = GetExtProgramKeyName(ext2);
-  }
-  {
-    CKey extKey;
-    res = extKey.Create(hkey, GetExtKeyPath(hkey, ext));
-    extKey.SetValue(NULL, programKeyName);
-    /*
-    if (shellNewData != NULL)
+    if (query == ERROR_SUCCESS)
+      res = program.SetValue(kPrevious, current);
+    else
     {
-      CKey shellNewKey;
-      shellNewKey.Create(extKey, kShellNewKeyName);
-      shellNewKey.SetValue(kShellNewDataValueName, shellNewData, shellNewDataSize);
+      res = program.DeleteValue(kPrevious);
+      if (res == ERROR_FILE_NOT_FOUND)
+        res = ERROR_SUCCESS;
     }
-    */
-  }
-  CKey programKey;
-  programKey.Create(hkey, GetFullKeyPath(hkey, programKeyName));
-  programKey.SetValue(NULL, programTitle);
-  {
-    CKey iconKey;
-    UString iconPathFull = iconPath;
-    if (iconIndex < 0)
-      iconIndex = 0;
-    // if (iconIndex >= 0)
-    {
-      iconPathFull.Add_Char(',');
-      iconPathFull.Add_UInt32((UInt32)iconIndex);
-    }
-    iconKey.Create(programKey, kDefaultIconKeyName);
-    iconKey.SetValue(NULL, iconPathFull);
   }
 
-  CKey shellKey;
-  shellKey.Create(programKey, kShellKeyName);
-  shellKey.SetValue(NULL, TEXT(""));
-
-  CKey openKey;
-  openKey.Create(shellKey, kOpenKeyName);
-  openKey.SetValue(NULL, TEXT(""));
-  
-  CKey commandKey;
-  commandKey.Create(openKey, kCommandKeyName);
-  commandKey.SetValue(NULL, programOpenCommand);
+  // Publish the association only after all handlers have been written.
+  if (res == ERROR_SUCCESS)
+    res = program.SetValue(NULL, programTitle);
+  UString icon = iconPath;
+  icon.Add_Char(',');
+  icon.Add_UInt32(iconIndex < 0 ? 0 : (UInt32)iconIndex);
+  if (res == ERROR_SUCCESS)
+    res = program.SetKeyValue(kDefaultIconKeyName, NULL, icon);
+  if (res == ERROR_SUCCESS)
+    res = program.SetKeyValue(TEXT("shell\\open\\command"), NULL, programOpenCommand);
+  if (res == ERROR_SUCCESS)
+    res = extKey.SetValue(NULL, id);
   return res;
 }
 

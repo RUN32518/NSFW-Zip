@@ -1,0 +1,18 @@
+/* Shared Windows desktop identity. Do not change the 7z.dll codec ABI. */
+#ifndef NSFWZIP_PRODUCT_H
+#define NSFWZIP_PRODUCT_H
+
+#define NSFWZIP_NAME "NSFW-Zip"
+#define NSFWZIP_VERSION "0.2.0"
+#define NSFWZIP_VERSION_MAJOR 0
+#define NSFWZIP_VERSION_MINOR 2
+#define NSFWZIP_VERSION_BUILD 0
+#define NSFWZIP_FM NSFWZIP_NAME ".exe"
+#define NSFWZIP_GUI NSFWZIP_NAME "G.exe"
+#define NSFWZIP_SHELL NSFWZIP_NAME "Shell.dll"
+#define NSFWZIP_REGISTRY "Software\\" NSFWZIP_NAME
+#define NSFWZIP_CLSID "{B17AAF26-905B-482A-ACAB-A9517E0682D0}"
+#define NSFWZIP_WIDE_IMPL(s) L##s
+#define NSFWZIP_WIDE(s) NSFWZIP_WIDE_IMPL(s)
+
+#endif

@@ -3,22 +3,8 @@
 /*
 Z7_EXTERNAL_CODECS
 ---------------
-  CCodecs::Load() tries to detect the directory with plugins.
-  It stops the checking, if it can find any of the following items:
-    - 7z.dll file
-    - "Formats" subdir
-    - "Codecs"  subdir
-  The order of check:
-    1) directory of client executable
-    2) WIN32: directory for REGISTRY item [HKEY_*\Software\7-Zip\Path**]
-       The order for HKEY_* : Path** :
-         - HKEY_CURRENT_USER  : PathXX
-         - HKEY_LOCAL_MACHINE : PathXX
-         - HKEY_CURRENT_USER  : Path
-         - HKEY_LOCAL_MACHINE : Path
-       PathXX is Path32 in 32-bit code
-       PathXX is Path64 in 64-bit code
-
+  Load 7z.dll, Formats and Codecs only from the client directory.
+  A missing engine must not silently select another installation.
 
 EXPORT_CODECS
 -------------
@@ -56,11 +42,6 @@ EXPORT_CODECS
 #include "../../../Windows/FileFind.h"
 #include "../../../Windows/DLL.h"
 
-#ifdef _WIN32
-#include "../../../Windows/FileName.h"
-#include "../../../Windows/Registry.h"
-#endif
-
 using namespace NWindows;
 using namespace NFile;
 
@@ -76,35 +57,6 @@ static CFSTR const kMainDll =
     FTEXT("7z.so");
   #endif
 
-
-#ifdef _WIN32
-
-static LPCTSTR const kRegistryPath = TEXT("Software") TEXT(STRING_PATH_SEPARATOR) TEXT("7-zip");
-static LPCWSTR const kProgramPathValue = L"Path";
-static LPCWSTR const kProgramPath2Value = L"Path"
-  #ifdef _WIN64
-  L"64";
-  #else
-  L"32";
-  #endif
-
-static bool ReadPathFromRegistry(HKEY baseKey, LPCWSTR value, FString &path)
-{
-  NRegistry::CKey key;
-  if (key.Open(baseKey, kRegistryPath, KEY_READ) == ERROR_SUCCESS)
-  {
-    UString pathU;
-    if (key.QueryValue(value, pathU) == ERROR_SUCCESS)
-    {
-      path = us2fs(pathU);
-      NName::NormalizeDirPathPrefix(path);
-      return NFind::DoesFileExist_Raw(path + kMainDll);
-    }
-  }
-  return false;
-}
-
-#endif // _WIN32
 
 #endif // Z7_EXTERNAL_CODECS
 
@@ -200,29 +152,6 @@ static bool ParseSignatures(const Byte *data, unsigned size, CObjectVector<CByte
 // #include <stdio.h>
 
 #ifdef Z7_EXTERNAL_CODECS
-
-static FString GetBaseFolderPrefixFromRegistry()
-{
-  FString moduleFolderPrefix = NDLL::GetModuleDirPrefix();
-  
-  #ifdef _WIN32
-  if (   !NFind::DoesFileOrDirExist(moduleFolderPrefix + kMainDll)
-      && !NFind::DoesFileOrDirExist(moduleFolderPrefix + kCodecsFolderName)
-      && !NFind::DoesFileOrDirExist(moduleFolderPrefix + kFormatsFolderName))
-  {
-    FString path;
-    if (   ReadPathFromRegistry(HKEY_CURRENT_USER,  kProgramPath2Value, path)
-        || ReadPathFromRegistry(HKEY_LOCAL_MACHINE, kProgramPath2Value, path)
-        || ReadPathFromRegistry(HKEY_CURRENT_USER,  kProgramPathValue,  path)
-        || ReadPathFromRegistry(HKEY_LOCAL_MACHINE, kProgramPathValue,  path))
-      moduleFolderPrefix = path;
-  }
-  #endif
-  
-  // printf("\nmoduleFolderPrefix = %s\n", (const char *)GetAnsiString(moduleFolderPrefix));
-  return moduleFolderPrefix;
-}
-
 
 static HRESULT GetCoderClass(Func_GetMethodProperty getMethodProperty, UInt32 index,
     PROPID propId, CLSID &clsId, bool &isAssigned)
@@ -848,7 +777,9 @@ HRESULT CCodecs::Load()
   // printf("\nLoad codecs \n");
 
   #ifdef Z7_EXTERNAL_CODECS
-    const FString baseFolder = GetBaseFolderPrefixFromRegistry();
+    const FString baseFolder = NDLL::GetModuleDirPrefix();
+    if (baseFolder.IsEmpty())
+      return E_FAIL;
     {
       bool loadedOK;
       RINOK(LoadDll(baseFolder + kMainDll, false, &loadedOK))

@@ -1,6 +1,7 @@
 // AboutDialog.cpp
 
 #include "StdAfx.h"
+#include "../../../../C/NsfwZip.h"
 
 #include "../../../../C/CpuArch.h"
 
@@ -21,7 +22,7 @@ static const UInt32 kLangIDs[] =
 };
 #endif
 
-#define kHomePageURL TEXT("https://www.7-zip.org/")
+#include "../../../Windows/DLL.h"
 #define kHelpTopic "start.htm"
 
 #define LLL_(quote) L##quote
@@ -37,7 +38,7 @@ bool CAboutDialog::OnInit()
     UString s;
     g_CodecsObj->GetCodecsErrorMessage(s);
     if (!s.IsEmpty())
-      MessageBoxW(GetParent(), s, L"7-Zip", MB_ICONERROR);
+      MessageBoxW(GetParent(), s, L"NSFW-Zip", MB_ICONERROR);
   }
   #endif
 
@@ -45,8 +46,14 @@ bool CAboutDialog::OnInit()
   LangSetWindowText(*this, IDD_ABOUT);
   LangSetDlgItems(*this, kLangIDs, Z7_ARRAY_SIZE(kLangIDs));
   #endif
-  SetItemText(IDT_ABOUT_VERSION, UString("7-Zip " MY_VERSION_CPU));
-  SetItemText(IDT_ABOUT_DATE, LLL(MY_DATE));
+  SetItemText(IDT_ABOUT_VERSION, UString(NSFWZIP_NAME " " NSFWZIP_VERSION " (" MY_CPU_NAME ")"));
+  UString base = L"Based on 7-Zip ";
+  #ifdef Z7_LANG
+  if (g_LangID.IsEqualTo_Ascii_NoCase("zh-cn"))
+    base = L"\x57FA\x4E8E 7-Zip ";
+  #endif
+  base += LLL(MY_VERSION) L" (" LLL(MY_DATE) L")";
+  SetItemText(IDT_ABOUT_DATE, base);
   
   NormalizePosition();
   return CModalDialog::OnInit();
@@ -59,23 +66,10 @@ void CAboutDialog::OnHelp()
 
 bool CAboutDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
 {
-  LPCTSTR url;
-  switch (buttonID)
-  {
-    case IDB_ABOUT_HOMEPAGE: url = kHomePageURL; break;
-    default:
-      return CModalDialog::OnButtonClicked(buttonID, buttonHWND);
-  }
-
-  #ifdef UNDER_CE
-  SHELLEXECUTEINFO s;
-  memset(&s, 0, sizeof(s));
-  s.cbSize = sizeof(s);
-  s.lpFile = url;
-  ::ShellExecuteEx(&s);
-  #else
-  ::ShellExecute(NULL, NULL, url, NULL, NULL, SW_SHOWNORMAL);
-  #endif
-
+  if (buttonID != IDB_ABOUT_HOMEPAGE)
+    return CModalDialog::OnButtonClicked(buttonID, buttonHWND);
+  FString path = NWindows::NDLL::GetModuleDirPrefix();
+  path += "License.txt";
+  ::ShellExecuteW(NULL, NULL, fs2us(path), NULL, NULL, SW_SHOWNORMAL);
   return true;
 }

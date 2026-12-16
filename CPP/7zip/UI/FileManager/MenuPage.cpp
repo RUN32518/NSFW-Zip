@@ -1,6 +1,7 @@
 // MenuPage.cpp
 
 #include "StdAfx.h"
+#include "../../../../C/NsfwZip.h"
 
 #include "../Common/ZipRegistry.h"
 
@@ -159,11 +160,11 @@ bool CMenuPage::OnInit()
 
     FString &path = dll.Path;
     path = prefix;
-    path += (d == 0 ? "7-zip.dll" :
+    path += (d == 0 ? NSFWZIP_SHELL :
         #ifdef _WIN64
-          "7-zip32.dll"
+          "NSFW-ZipShell32.dll"
         #else
-          "7-zip64.dll"
+          "NSFW-ZipShell64.dll"
         #endif
         );
 
@@ -242,7 +243,7 @@ bool CMenuPage::OnInit()
     if (menuItem.Flag == kCRC)
       s = "CRC SHA";
     else if (menuItem.Flag == kCRC_Cascaded)
-      s = "7-Zip > CRC SHA";
+      s = "NSFW-Zip > CRC SHA";
     if (menuItem.Flag == kOpenAs
         || menuItem.Flag == kCRC
         || menuItem.Flag == kCRC_Cascaded)
@@ -290,7 +291,7 @@ bool CMenuPage::OnInit()
 
 static void ShowMenuErrorMessage(const wchar_t *m, HWND hwnd)
 {
-  MessageBoxW(hwnd, m, L"7-Zip", MB_ICONERROR);
+  MessageBoxW(hwnd, m, L"NSFW-Zip", MB_ICONERROR);
 }
 
 #endif

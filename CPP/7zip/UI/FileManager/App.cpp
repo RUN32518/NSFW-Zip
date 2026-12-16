@@ -964,7 +964,9 @@ void CApp::RefreshTitle(bool always)
 {
   UString path = GetFocusedPanel()._currentFolderPrefix;
   if (path.IsEmpty())
-    path = "7-Zip"; // LangString(IDS_APP_TITLE);
+    path = "NSFW-Zip"; // LangString(IDS_APP_TITLE);
+  else
+    path += " - NSFW-Zip";
   if (!always && path == PrevTitle)
     return;
   PrevTitle = path;

@@ -1,6 +1,7 @@
 // SystemPage.cpp
 
 #include "StdAfx.h"
+#include "../../../../C/NsfwZip.h"
 
 #include "../../../Common/MyWindows.h"
 
@@ -42,11 +43,11 @@ CSysString CModifiedExtInfo::GetString() const
 {
   const char *s;
   if (State == kExtState_7Zip)
-    s = "7-Zip";
+    s = NSFWZIP_NAME;
   else if (State == kExtState_Clear)
     s = "";
   else if (Other7Zip)
-    s = "[7-Zip]";
+    s = "[NSFW-Zip]";
   else
     return ProgramKey;
   return CSysString (s);
@@ -270,7 +271,7 @@ static UString GetProgramCommand()
 {
   UString s ('\"');
   s += fs2us(NDLL::GetModuleDirPrefix());
-  s += "7zFM.exe\" \"%1\"";
+  s += NSFWZIP_FM "\" \"%1\"";
   return s;
 }
 
@@ -301,7 +302,8 @@ LONG CSystemPage::OnApply()
         
         if (mi.State == kExtState_7Zip)
         {
-          UString title = extInfo.Ext;
+          UString title (NSFWZIP_NAME " ");
+          title += extInfo.Ext;
           title += " Archive";
           const CPluginToIcon &plug = extInfo.Plugins[0];
           res2 = NRegistryAssoc::AddShellExtensionInfo(key, GetSystemString(extInfo.Ext),
@@ -313,7 +315,12 @@ LONG CSystemPage::OnApply()
         if (res == 0)
           res = res2;
         if (res2 == 0)
-          mi.OldState = mi.State;
+        {
+          // Clearing our association may have restored a previous application.
+          mi.ReadFromRegistry(key, GetSystemString(extInfo.Ext));
+          mi.SetState(extInfo.Plugins[0].IconPath);
+          mi.ImageIndex = AddIcon(mi.IconPath, mi.IconIndex);
+        }
         
         mi.State = mi.OldState;
         RefreshListItem(g, listIndex);
@@ -330,7 +337,7 @@ LONG CSystemPage::OnApply()
   _needSave = false;
   
   if (res != 0)
-    MessageBoxW(*this, NError::MyFormatMessage(res), L"7-Zip", MB_ICONERROR);
+    MessageBoxW(*this, NError::MyFormatMessage(res), L"NSFW-Zip", MB_ICONERROR);
   
   return PSNRET_NOERROR;
 }

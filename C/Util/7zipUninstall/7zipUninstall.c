@@ -29,6 +29,7 @@ typedef enum {
 #endif
 
 #include "../../7zVersion.h"
+#include "../../NsfwZip.h"
 
 #include "resource.h"
 
@@ -42,7 +43,7 @@ typedef enum {
 #define wcslen (size_t)lstrlenW
 #define wcscpy lstrcpyW
 
-// static LPCWSTR const k_7zip = L"7-Zip";
+// static LPCWSTR const k_7zip = L"NSFW-Zip";
 
 // #define Z7_64BIT_INSTALLER 1
 
@@ -50,7 +51,7 @@ typedef enum {
   #define Z7_64BIT_INSTALLER 1
 #endif
 
-#define k_7zip_with_Ver_base L"7-Zip " LLL(MY_VERSION)
+#define k_7zip_with_Ver_base L"NSFW-Zip " LLL(NSFWZIP_VERSION)
 
 #ifdef Z7_64BIT_INSTALLER
 
@@ -60,7 +61,7 @@ typedef enum {
     #define k_Postfix  L" (arm64)"
   #else
     #define k_Postfix  L" (x64)"
-    #define USE_7ZIP_32_DLL
+    // This build ships the native x64 shell extension only.
   #endif
 #else
   #if defined(_M_ARM64) || defined(_M_ARM)
@@ -75,7 +76,7 @@ typedef enum {
 
 static LPCWSTR const k_7zip_with_Ver_Uninstall = k_7zip_with_Ver L" Uninstall";
 
-static LPCWSTR const k_Reg_Software_7zip = L"Software\\7-Zip";
+static LPCWSTR const k_Reg_Software_7zip = LLL(NSFWZIP_REGISTRY);
 
 static LPCWSTR const k_Reg_Path = L"Path";
  
@@ -101,7 +102,7 @@ static LPCWSTR const k_Reg_Path32 = L"Path"
 #endif
 #endif
 
-#define k_7zip_CLSID L"{23170F69-40C1-278A-1000-000100020000}"
+#define k_7zip_CLSID LLL(NSFWZIP_CLSID)
 
 static LPCWSTR const k_Reg_CLSID_7zip = L"CLSID\\" k_7zip_CLSID;
 static LPCWSTR const k_Reg_CLSID_7zip_Inproc = L"CLSID\\" k_7zip_CLSID L"\\InprocServer32";
@@ -394,7 +395,7 @@ static void SetShellProgramsGroup(HWND hwndOwner)
       continue;
 
     NormalizePrefix(link);
-    CatAscii(link, "7-Zip\\");
+    CatAscii(link, "NSFW-Zip\\");
     
     {
       const size_t baseLen = wcslen(link);
@@ -404,11 +405,11 @@ static void SetShellProgramsGroup(HWND hwndOwner)
       for (k = 0; k < 2; k++)
       {
         CpyAscii(link + baseLen, k == 0 ?
-            "7-Zip File Manager.lnk" :
-            "7-Zip Help.lnk");
+            "NSFW-Zip.lnk" :
+            "NSFW-Zip Help.lnk");
         wcscpy(destPath, path);
         CatAscii(destPath, k == 0 ?
-            "7zFM.exe" :
+            "NSFW-Zip.exe" :
             "7-zip.chm");
         
         if (CreateShellLink(link, destPath) == S_OK)
@@ -441,9 +442,9 @@ static LPCSTR const k_ShellEx_Items[] =
 
 static LPCWSTR const k_Shell_Approved = L"Software\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Approved";
 
-static LPCWSTR const k_AppPaths_7zFm = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\7zFM.exe";
+static LPCWSTR const k_AppPaths_7zFm = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\NSFW-Zip.exe";
 #define k_REG_Uninstall L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
-static LPCWSTR const k_Uninstall_7zip = k_REG_Uninstall L"7-Zip";
+static LPCWSTR const k_Uninstall_7zip = k_REG_Uninstall L"NSFW-Zip";
 
 
 static void RemoveQuotes(WCHAR *s)
@@ -470,7 +471,7 @@ static void WriteCLSID(void)
   
   if (MyRegistry_QueryString2(HKEY_CLASSES_ROOT, k_Reg_CLSID_7zip_Inproc, NULL, s))
   {
-    if (AreEqual_Path_PrefixName(s, path, L"7-zip.dll"))
+    if (AreEqual_Path_PrefixName(s, path, L"NSFW-ZipShell.dll"))
     {
       {
         const LONG res = MyRegistry_DeleteKey(HKEY_CLASSES_ROOT, k_Reg_CLSID_7zip_Inproc);
@@ -484,7 +485,7 @@ static void WriteCLSID(void)
         {
           WCHAR destPath[MAX_PATH];
           CpyAscii(destPath, k_ShellEx_Items[i]);
-          CatAscii(destPath, "\\7-Zip");
+          CatAscii(destPath, "\\NSFW-Zip");
           
           MyRegistry_DeleteKey(HKEY_CLASSES_ROOT, destPath);
         }
@@ -507,7 +508,7 @@ static void WriteCLSID(void)
   
   if (MyRegistry_QueryString2_32(HKEY_CLASSES_ROOT, k_Reg_CLSID_7zip_Inproc, NULL, s))
   {
-    if (AreEqual_Path_PrefixName(s, path, L"7-zip32.dll"))
+    if (AreEqual_Path_PrefixName(s, path, L"NSFW-ZipShell32.dll"))
     {
       {
         const LONG res = MyRegistry_DeleteKey_32(HKEY_CLASSES_ROOT, k_Reg_CLSID_7zip_Inproc);
@@ -521,7 +522,7 @@ static void WriteCLSID(void)
         {
           WCHAR destPath[MAX_PATH];
           CpyAscii(destPath, k_ShellEx_Items[i]);
-          CatAscii(destPath, "\\7-Zip");
+          CatAscii(destPath, "\\NSFW-Zip");
           
           MyRegistry_DeleteKey_32(HKEY_CLASSES_ROOT, destPath);
         }
@@ -545,7 +546,7 @@ static void WriteCLSID(void)
   if (MyRegistry_QueryString2(HKEY_LOCAL_MACHINE, k_AppPaths_7zFm, NULL, s))
   {
     // RemoveQuotes(s);
-    if (AreEqual_Path_PrefixName(s, path, L"7zFM.exe"))
+    if (AreEqual_Path_PrefixName(s, path, L"NSFW-Zip.exe"))
       MyRegistry_DeleteKey(HKEY_LOCAL_MACHINE, k_AppPaths_7zFm);
   }
 
@@ -692,18 +693,20 @@ static const char * const k_Names =
   " descript.ion"
   " History.txt"
   " License.txt"
+  " copying.txt"
+  " unRarLicense.txt"
   " readme.txt"
   " 7-zip.chm"
   " 7z.sfx"
   " 7zCon.sfx"
   " 7z.exe"
-  " 7zG.exe"
+  " NSFW-ZipG.exe"
   " 7z.dll"
-  " 7zFM.exe"
+  " NSFW-Zip.exe"
   #ifdef USE_7ZIP_32_DLL
-  " 7-zip32.dll"
+  " NSFW-ZipShell32.dll"
   #endif
-  " 7-zip.dll"
+  " NSFW-ZipShell.dll"
   " Uninstall.exe";
 
 

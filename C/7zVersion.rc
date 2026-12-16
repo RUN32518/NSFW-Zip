@@ -11,7 +11,17 @@
 #include "7zVersion.h"
 #endif
 
+#ifdef NSFWZIP_VERSION
+#define MY_VER NSFWZIP_VERSION_MAJOR,NSFWZIP_VERSION_MINOR,NSFWZIP_VERSION_BUILD,0
+#define Z7_RESOURCE_VERSION NSFWZIP_VERSION
+#define Z7_RESOURCE_PRODUCT NSFWZIP_NAME
+#define Z7_RESOURCE_COMPANY NSFWZIP_NAME
+#else
 #define MY_VER MY_VER_MAJOR,MY_VER_MINOR,MY_VER_BUILD,0
+#define Z7_RESOURCE_VERSION MY_VERSION
+#define Z7_RESOURCE_PRODUCT "7-Zip"
+#define Z7_RESOURCE_COMPANY "Igor Pavlov"
+#endif
 
 #ifdef DEBUG
 #define DBG_FL VS_FF_DEBUG
@@ -34,14 +44,14 @@ BEGIN \
     BEGIN  \
         BLOCK "040904b0" \
         BEGIN \
-            VALUE "CompanyName", "Igor Pavlov" \
+            VALUE "CompanyName", Z7_RESOURCE_COMPANY \
             VALUE "FileDescription", descr \
-            VALUE "FileVersion", MY_VERSION  \
+            VALUE "FileVersion", Z7_RESOURCE_VERSION  \
             VALUE "InternalName", intName \
             VALUE "LegalCopyright", MY_COPYRIGHT \
             VALUE "OriginalFilename", origName \
-            VALUE "ProductName", "7-Zip" \
-            VALUE "ProductVersion", MY_VERSION \
+            VALUE "ProductName", Z7_RESOURCE_PRODUCT \
+            VALUE "ProductVersion", Z7_RESOURCE_VERSION \
         END \
     END \
     BLOCK "VarFileInfo" \

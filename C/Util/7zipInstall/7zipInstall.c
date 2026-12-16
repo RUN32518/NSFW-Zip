@@ -34,6 +34,7 @@ typedef enum {
 #include "../../7zCrc.h"
 #include "../../7zFile.h"
 #include "../../7zVersion.h"
+#include "../../NsfwZip.h"
 #include "../../CpuArch.h"
 #include "../../DllSecur.h"
 
@@ -53,12 +54,12 @@ typedef enum {
 
 #define kInputBufSize ((size_t)1 << 18)
 
-#define Z7_7ZIP_CUR_VER ((MY_VER_MAJOR << 16) | MY_VER_MINOR)
-#define Z7_7ZIP_DLL_VER_COMPAT ((16 << 16) | 3)
+#define Z7_7ZIP_CUR_VER ((NSFWZIP_VERSION_MAJOR << 16) | NSFWZIP_VERSION_MINOR)
+#define Z7_7ZIP_DLL_VER_COMPAT ((0 << 16) | 2)
 
-static LPCSTR const k_7zip = "7-Zip";
+static LPCSTR const k_7zip = "NSFW-Zip";
 
-static LPCWSTR const k_Reg_Software_7zip = L"Software\\7-Zip";
+static LPCWSTR const k_Reg_Software_7zip = LLL(NSFWZIP_REGISTRY);
 
 // #define Z7_64BIT_INSTALLER 1
 
@@ -66,7 +67,7 @@ static LPCWSTR const k_Reg_Software_7zip = L"Software\\7-Zip";
   #define Z7_64BIT_INSTALLER 1
 #endif
 
-#define k_7zip_with_Ver_base L"7-Zip " LLL(MY_VERSION)
+#define k_7zip_with_Ver_base L"NSFW-Zip " LLL(NSFWZIP_VERSION)
 
 #ifdef Z7_64BIT_INSTALLER
 
@@ -76,7 +77,7 @@ static LPCWSTR const k_Reg_Software_7zip = L"Software\\7-Zip";
     #define k_Postfix  L" (arm64)"
   #else
     #define k_Postfix  L" (x64)"
-    #define USE_7ZIP_32_DLL
+    // This build ships the native x64 shell extension only.
   #endif
 #else
   #if defined(_M_ARM64) || defined(_M_ARM)
@@ -118,7 +119,7 @@ static LPCWSTR const k_Reg_Path32 = L"Path"
 #endif
 #endif
 
-#define k_7zip_CLSID L"{23170F69-40C1-278A-1000-000100020000}"
+#define k_7zip_CLSID LLL(NSFWZIP_CLSID)
 
 static LPCWSTR const k_Reg_CLSID_7zip = L"CLSID\\" k_7zip_CLSID;
 static LPCWSTR const k_Reg_CLSID_7zip_Inproc = L"CLSID\\" k_7zip_CLSID L"\\InprocServer32";
@@ -618,9 +619,9 @@ static LPCWSTR FindSubString(LPCWSTR s1, const char *s2)
 static void Set7zipPostfix(WCHAR *s)
 {
   NormalizePrefix(s);
-  if (FindSubString(s, "7-Zip"))
+  if (FindSubString(s, "NSFW-Zip"))
     return;
-  CatAscii(s, "7-Zip\\");
+  CatAscii(s, "NSFW-Zip\\");
 }
     
 
@@ -825,12 +826,12 @@ static void SetShellProgramsGroup(HWND hwndOwner)
       for (k = 0; k < 2; k++)
       {
         CpyAscii(link + baseLen, k == 0 ?
-            "7-Zip File Manager.lnk" :
-            "7-Zip Help.lnk"
+            "NSFW-Zip.lnk" :
+            "NSFW-Zip Help.lnk"
            );
         wcscpy(destPath, path);
         CatAscii(destPath, k == 0 ?
-            "7zFM.exe" :
+            "NSFW-Zip.exe" :
             "7-zip.chm");
         
         if (i == 0)
@@ -848,7 +849,7 @@ static void SetShellProgramsGroup(HWND hwndOwner)
 }
 
 static LPCWSTR const k_Shell_Approved = L"Software\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Approved";
-static LPCWSTR const k_7zip_ShellExtension = L"7-Zip Shell Extension";
+static LPCWSTR const k_7zip_ShellExtension = L"NSFW-Zip Shell Extension";
 
 static void WriteCLSID(void)
 {
@@ -865,7 +866,7 @@ static void WriteCLSID(void)
   {
     WCHAR destPath[MAX_PATH + 40];
     wcscpy(destPath, path);
-    CatAscii(destPath, "7-zip32.dll");
+    CatAscii(destPath, "NSFW-ZipShell32.dll");
     /* res = */ MyRegistry_SetString(destKey, NULL, destPath);
     /* res = */ MyRegistry_SetString(destKey, L"ThreadingModel", L"Apartment");
     // DeleteRegValue(destKey, L"InprocServer32");
@@ -884,7 +885,7 @@ static void WriteCLSID(void)
   {
     WCHAR destPath[MAX_PATH + 40];
     wcscpy(destPath, path);
-    CatAscii(destPath, "7-zip.dll");
+    CatAscii(destPath, "NSFW-ZipShell.dll");
     /* res = */ MyRegistry_SetString(destKey, NULL, destPath);
     /* res = */ MyRegistry_SetString(destKey, L"ThreadingModel", L"Apartment");
     // DeleteRegValue(destKey, L"InprocServer32");
@@ -909,7 +910,7 @@ static void WriteShellEx(void)
   for (i = 0; i < Z7_ARRAY_SIZE(k_ShellEx_Items); i++)
   {
     CpyAscii(destPath, k_ShellEx_Items[i]);
-    CatAscii(destPath, "\\7-Zip");
+    CatAscii(destPath, "\\NSFW-Zip");
 
     #ifdef USE_7ZIP_32_DLL
     MyRegistry_CreateKeyAndVal_32(HKEY_CLASSES_ROOT, destPath, NULL, k_7zip_CLSID);
@@ -924,11 +925,11 @@ static void WriteShellEx(void)
 
 
   wcscpy(destPath, path);
-  CatAscii(destPath, "7zFM.exe");
+  CatAscii(destPath, "NSFW-Zip.exe");
   
   {
     HKEY destKey = 0;
-    LONG res = MyRegistry_CreateKey(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\7zFM.exe", &destKey);
+    LONG res = MyRegistry_CreateKey(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\NSFW-Zip.exe", &destKey);
     if (res == ERROR_SUCCESS)
     {
       MyRegistry_SetString(destKey, NULL, destPath);
@@ -940,11 +941,11 @@ static void WriteShellEx(void)
   
   {
     HKEY destKey = 0;
-    LONG res = MyRegistry_CreateKey(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\7-Zip", &destKey);
+    LONG res = MyRegistry_CreateKey(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\NSFW-Zip", &destKey);
     if (res == ERROR_SUCCESS)
     {
       MyRegistry_SetString(destKey, L"DisplayName", k_7zip_with_Ver_str);
-      MyRegistry_SetString(destKey, L"DisplayVersion", LLL(MY_VERSION_NUMBERS));
+      MyRegistry_SetString(destKey, L"DisplayVersion", LLL(NSFWZIP_VERSION));
       MyRegistry_SetString(destKey, L"DisplayIcon", destPath);
       MyRegistry_SetString(destKey, L"InstallLocation", path);
 
@@ -961,10 +962,10 @@ static void WriteShellEx(void)
 
       MyRegistry_SetDWORD(destKey, L"EstimatedSize", g_TotalSize >> 10);
       
-      MyRegistry_SetDWORD(destKey, L"VersionMajor", MY_VER_MAJOR);
-      MyRegistry_SetDWORD(destKey, L"VersionMinor", MY_VER_MINOR);
+      MyRegistry_SetDWORD(destKey, L"VersionMajor", NSFWZIP_VERSION_MAJOR);
+      MyRegistry_SetDWORD(destKey, L"VersionMinor", NSFWZIP_VERSION_MINOR);
   
-      MyRegistry_SetString(destKey, L"Publisher", LLL(MY_AUTHOR_NAME));
+      MyRegistry_SetString(destKey, L"Publisher", LLL(NSFWZIP_NAME));
       
       // MyRegistry_SetString(destKey, L"HelpLink", L"http://www.7-zip.org/support.html");
       // MyRegistry_SetString(destKey, L"URLInfoAbout", L"http://www.7-zip.org/");
@@ -1491,9 +1492,9 @@ if (res == SZ_OK)
               continue;
             }
             
-            if (FindSubString(temp, "7-zip.dll")
+            if (FindSubString(temp, "NSFW-ZipShell.dll")
                 #ifdef USE_7ZIP_32_DLL
-                || FindSubString(temp, "7-zip32.dll")
+                || FindSubString(temp, "NSFW-ZipShell32.dll")
                 #endif
                 )
             {

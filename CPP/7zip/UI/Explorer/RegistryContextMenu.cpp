@@ -7,6 +7,7 @@
 #include "../../../Windows/Registry.h"
 
 #include "RegistryContextMenu.h"
+#include "../../../../C/NsfwZip.h"
 
 using namespace NWindows;
 using namespace NRegistry;
@@ -17,16 +18,16 @@ using namespace NRegistry;
 // CLISID (and Approved ?) items are separated for 32-bit and 64-bit code.
 // shellex items shared by 32-bit and 64-bit code?
 
-#define k_Clsid_A "{23170F69-40C1-278A-1000-000100020000}"
+#define k_Clsid_A NSFWZIP_CLSID
 
 static LPCTSTR const k_Clsid = TEXT(k_Clsid_A);
-static LPCTSTR const k_ShellExtName = TEXT("7-Zip Shell Extension");
+static LPCTSTR const k_ShellExtName = TEXT("NSFW-Zip Shell Extension");
 
 static LPCTSTR const k_Approved = TEXT("Software\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Approved");
 static LPCTSTR const k_Inproc = TEXT("InprocServer32");
 
-static LPCSTR const k_KeyPostfix_ContextMenu = "\\shellex\\ContextMenuHandlers\\7-Zip";
-static LPCSTR const k_KeyPostfix_DragDrop    = "\\shellex\\DragDropHandlers\\7-Zip";
+static LPCSTR const k_KeyPostfix_ContextMenu = "\\shellex\\ContextMenuHandlers\\" NSFWZIP_NAME;
+static LPCSTR const k_KeyPostfix_DragDrop    = "\\shellex\\DragDropHandlers\\" NSFWZIP_NAME;
 
 static LPCSTR const k_KeyName_File      = "*";
 static LPCSTR const k_KeyName_Folder    = "Folder";
@@ -184,6 +185,8 @@ LONG SetContextMenuHandler(bool setMode, const UString &path, UInt32 wow)
       }
     }
     
+    if (res != ERROR_SUCCESS)
+      return res;
     {
       CKey key;
       if (MyCreateKey(key, HKEY_LOCAL_MACHINE, k_Approved, wow) == ERROR_SUCCESS)
@@ -195,27 +198,47 @@ LONG SetContextMenuHandler(bool setMode, const UString &path, UInt32 wow)
     CSysString s2 (s);
     s2 += "\\InprocServer32";
 
-    MyRegistry_DeleteKey_HKCR(s2, wow);
+    CKey server;
+    CSysString registered;
+    res = server.Open(HKEY_CLASSES_ROOT, s2, KEY_READ | wow);
+    if (res != ERROR_SUCCESS)
+      return res;
+    if (server.QueryValue(NULL, registered) != ERROR_SUCCESS ||
+        !path.IsEqualTo_NoCase(GetUnicodeString(registered)))
+      return ERROR_NOT_OWNER;
+    server.Close();
+    res = MyRegistry_DeleteKey_HKCR(s2, wow);
+    if (res != ERROR_SUCCESS)
+      return res;
     res = MyRegistry_DeleteKey_HKCR(s, wow);
+    if (res != ERROR_SUCCESS)
+      return res;
+    CKey approved;
+    if (approved.Open(HKEY_LOCAL_MACHINE, k_Approved, KEY_SET_VALUE | wow) == ERROR_SUCCESS)
+      approved.DeleteValue(k_Clsid);
   }
   }
 
-  // shellex items probably are shared beween 32-bit and 64-bit apps. So we don't delete items for delete operation.
-  if (setMode)
+  // NSFW-Zip ships a single native x64 handler. Leave foreign handlers alone.
   for (unsigned i = 0; i < 2; i++)
   {
     for (unsigned k = 0; k < Z7_ARRAY_SIZE(k_shellex_Prefixes); k++)
     {
       CSysString s (k_shellex_Prefixes[k]);
       s += (i == 0 ? k_KeyPostfix_ContextMenu : k_KeyPostfix_DragDrop);
-      if (k_shellex_Statuses[i][k])
+      if (!k_shellex_Statuses[i][k])
+        continue;
+      if (setMode)
       {
         CKey key;
-        MyCreateKey(key, HKEY_CLASSES_ROOT, s, wow);
-        key.SetValue(NULL, k_Clsid);
+        res = MyCreateKey(key, HKEY_CLASSES_ROOT, s, wow);
+        if (res == ERROR_SUCCESS)
+          res = key.SetValue(NULL, k_Clsid);
       }
-      else
-        MyRegistry_DeleteKey_HKCR(s, wow);
+      else if (CheckHandlerCommon(GetAnsiString(s), wow))
+        res = MyRegistry_DeleteKey_HKCR(s, wow);
+      if (res != ERROR_SUCCESS)
+        return res;
     }
   }
 

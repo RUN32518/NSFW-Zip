@@ -1,4 +1,4 @@
-PROG = 7-zip.dll
+PROG = NSFW-ZipShell.dll
 DEF_FILE = Explorer.def
 CFLAGS = $(CFLAGS) \
   -DZ7_LANG \
@@ -11,6 +11,7 @@ LIBS = $(LIBS) htmlhelp.lib comdlg32.lib Mpr.lib Gdi32.lib
 
 EXPLORER_OBJS = \
   $O\DllExportsExplorer.obj \
+  $O\RegistryContextMenu.obj \
   $O\ContextMenu.obj \
   $O\MyMessages.obj \
 
