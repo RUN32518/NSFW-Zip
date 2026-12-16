@@ -26,6 +26,7 @@
 
 #include "ExtractDialog.h"
 #include "ExtractGUI.h"
+#include "../FileManager/RegistryUtils.h"
 #include "HashGUI.h"
 
 #include "../FileManager/PropertyNameRes.h"
@@ -124,6 +125,13 @@ HRESULT CThreadExtracting::ProcessVirt()
         HashBundle,
       #endif
       FinalMessage.ErrorMessage.Message, Stat);
+#ifdef NSFWZIP_PLANNER
+  // The progress thread turns a non-empty final error into a failure.
+  // Do not prepend the generic E_FAIL description to the specific reason.
+  if (Options->PlanMode != NPlan::Ordinary && res == E_FAIL &&
+      !FinalMessage.ErrorMessage.Message.IsEmpty())
+    return S_OK;
+#endif
   
   #ifndef Z7_SFX
   if (res == S_OK && ExtractCallbackSpec->IsOK())
@@ -234,6 +242,9 @@ HRESULT ExtractGUI(
         return E_ABORT;
 
       outputDir = us2fs(dialog.DirPath);
+#ifdef NSFWZIP_PLANNER
+      options.PlanMode = dialog.PlanMode;
+#endif
 
       options.OverwriteMode = dialog.OverwriteMode;
       options.PathMode = dialog.PathMode;
@@ -271,6 +282,18 @@ HRESULT ExtractGUI(
     */
   }
   
+#ifdef NSFWZIP_PLANNER
+  if (options.PlanMode != NPlan::Ordinary)
+  {
+    options.CleanMetadata = options.PlanMode != NPlan::Smart && ReadCleanMetadata();
+    options.PathMode = NExtract::NPathMode::kFullPaths;
+    options.OverwriteMode = NExtract::NOverwriteMode::kAsk;
+    options.NtOptions.NtSecurity.Val = false;
+    options.NtOptions.HardLinks.Val = false;
+    options.NtOptions.SymLinks.Val = false;
+    options.NtOptions.AltStreams.Val = false;
+  }
+#endif
   UString title = LangString(options.TestMode ? IDS_PROGRESS_TESTING : IDS_PROGRESS_EXTRACTING);
 
   extracter.Title = title;

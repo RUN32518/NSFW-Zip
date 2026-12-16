@@ -2,7 +2,7 @@
 #include "../../GuiCommon.rc"
 
 #define xc 336
-#define yc 168
+#define yc 192
 
 #undef g1xs
 #undef g2x
@@ -35,14 +35,17 @@ BEGIN
   CONTROL   "", IDX_EXTRACT_NAME_ENABLE, MY_CHECKBOX, m, m + 34, 12, 10
   EDITTEXT  IDE_EXTRACT_NAME, m + 12 + 2, m + 32, g1xs - 12 - 2, 14, ES_AUTOHSCROLL
 
-  LTEXT     "Path mode:", IDT_EXTRACT_PATH_MODE, m, m + 52, g1xs, 8
-  COMBOBOX  IDC_EXTRACT_PATH_MODE, m, m + 64, g1xs, 140, MY_COMBO
+  LTEXT     "Extraction mode:", IDT_PLAN_MODE, m, m + 52, g1xs, 8
+  COMBOBOX  IDC_PLAN_MODE, m, m + 64, g1xs, 140, MY_COMBO
+
+  LTEXT     "Path mode:", IDT_EXTRACT_PATH_MODE, m, m + 86, g1xs, 8
+  COMBOBOX  IDC_EXTRACT_PATH_MODE, m, m + 98, g1xs, 140, MY_COMBO
 
   CONTROL   "Eliminate duplication of root folder", IDX_EXTRACT_ELIM_DUP, MY_CHECKBOX,
-            m, m + 84, g1xs, 10
+            m, m + 118, g1xs, 10
 
-  LTEXT     "Overwrite mode:", IDT_EXTRACT_OVERWRITE_MODE, m, m + 104, g1xs, 8
-  COMBOBOX  IDC_EXTRACT_OVERWRITE_MODE, m, m + 116, g1xs, 140, MY_COMBO
+  LTEXT     "Overwrite mode:", IDT_EXTRACT_OVERWRITE_MODE, m, m + 136, g1xs, 8
+  COMBOBOX  IDC_EXTRACT_OVERWRITE_MODE, m, m + 148, g1xs, 140, MY_COMBO
 
 
   GROUPBOX  "Password", IDG_PASSWORD, g2x, m + 36, g2xs, GROUP_Y_SIZE

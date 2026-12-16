@@ -7,6 +7,8 @@
 
 CAPTION "Settings"
 BEGIN
+  MY_CONTROL_CHECKBOX ("Automatically remove system metadata files and folders",
+      IDX_SETTINGS_CLEAN_METADATA, m, 184, xc)
   MY_CONTROL_CHECKBOX ( "Show "".."" item",      IDX_SETTINGS_SHOW_DOTS,            m,  8, xc)
   MY_CONTROL_CHECKBOX ( "Show real file &icons", IDX_SETTINGS_SHOW_REAL_FILE_ICONS, m, 22, xc)
   MY_CONTROL_CHECKBOX ( "&Full row select",      IDX_SETTINGS_FULL_ROW,             m, 36, xc)

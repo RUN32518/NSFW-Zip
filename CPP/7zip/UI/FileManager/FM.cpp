@@ -29,6 +29,8 @@
 #endif
 
 #include "../GUI/ExtractRes.h"
+#include "../Common/PlanMode.h"
+#include "../../../Windows/DLL.h"
 
 #include "resource.h"
 
@@ -656,6 +658,25 @@ static int WINAPI WinMain2(int nCmdShow)
   SplitStringToTwoStrings(commandsString, paramString, tailString);
   paramString.Trim();
   tailString.Trim();
+  if (NPlan::Parse(paramString) != NPlan::Ordinary)
+  {
+    const UString exe = fs2us(NWindows::NDLL::GetModuleDirPrefix()) + L"NSFW-ZipG.exe";
+    UString cmd = L"\"" + exe + L"\" " + commandsString;
+    STARTUPINFOW si = {};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(exe, cmd.GetBuf(), NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    {
+      MessageBoxW(NULL, NWindows::NError::MyFormatMessage(GetLastError()), L"NSFW-Zip", MB_ICONERROR);
+      return 2;
+    }
+    CloseHandle(pi.hThread);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 2;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    return (int)code;
+  }
   if (tailString.IsPrefixedBy("-t"))
     g_ArcFormat = tailString.Ptr(2);
 

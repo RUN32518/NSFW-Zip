@@ -1604,6 +1604,10 @@ HRESULT CArchiveExtractCallback::GetExtractStream(CMyComPtr<ISequentialOutStream
 
   if (is_SymLink_in_Data)
   {
+#ifdef NSFWZIP_PLANNER
+    if (StageNames)
+      return E_ACCESSDENIED;
+#endif
     _outMemBuf.Alloc((size_t)_curSize);
     _bufPtrSeqOutStream_Spec = new CBufPtrSeqOutStream;
     _bufPtrSeqOutStream = _bufPtrSeqOutStream_Spec;
@@ -1779,6 +1783,10 @@ Z7_COM7F_IMF(CArchiveExtractCallback::GetStream(const UInt32 index, ISequentialO
 
 #ifdef SUPPORT_LINKS
   RINOK(ReadLink())
+#ifdef NSFWZIP_PLANNER
+  if (StageNames && !_link.LinkPath.IsEmpty())
+    return E_ACCESSDENIED;
+#endif
 #endif
   
   RINOK(Archive_GetItemBoolProp(archive, index, kpidEncrypted, _encrypted))
@@ -1792,6 +1800,16 @@ Z7_COM7F_IMF(CArchiveExtractCallback::GetStream(const UInt32 index, ISequentialO
 
   // we can change (_item.PathParts) in this function
   UStringVector &pathParts = _item.PathParts;
+#ifdef NSFWZIP_PLANNER
+  if (StageNames && _extractMode)
+  {
+    if (index >= StageNames->Size() || (*StageNames)[index].IsEmpty() ||
+        _item.IsDir || _isSplit || _item.IsAltStream)
+      return E_ACCESSDENIED;
+    pathParts.Clear();
+    pathParts.Add((*StageNames)[index]);
+  }
+#endif
 
   if (_wildcardCensor)
   {
@@ -2826,6 +2844,10 @@ HRESULT CArchiveExtractCallback::SetSecurityInfo(UInt32 indexInArc, const FStrin
 Z7_COM7F_IMF(CArchiveExtractCallback::SetOperationResult(Int32 opRes))
 {
   COM_TRY_BEGIN
+#ifdef NSFWZIP_PLANNER
+  if (StageNames && (opRes != NArchive::NExtract::NOperationResult::kOK || _itemFailure))
+    StageFailed = true;
+#endif
 
   // if (_isSplit) opRes = NArchive::NExtract::NOperationResult::kUnsupportedMethod;
   // printf("\nCArchiveExtractCallback::SetOperationResult: %d %s\n", opRes, GetAnsiString(_diskFilePath));
@@ -2896,6 +2918,10 @@ Z7_COM7F_IMF(CArchiveExtractCallback::SetOperationResult(Int32 opRes))
 
 Z7_COM7F_IMF(CArchiveExtractCallback::ReportExtractResult(UInt32 indexType, UInt32 index, Int32 opRes))
 {
+#ifdef NSFWZIP_PLANNER
+  if (StageNames && opRes != NArchive::NExtract::NOperationResult::kOK)
+    StageFailed = true;
+#endif
   if (_folderArchiveExtractCallback2)
   {
     bool isEncrypted = false;

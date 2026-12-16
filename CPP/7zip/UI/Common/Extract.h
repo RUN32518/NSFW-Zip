@@ -10,6 +10,9 @@
 #include "ArchiveExtractCallback.h"
 #include "ArchiveOpenCallback.h"
 #include "ExtractMode.h"
+#ifdef NSFWZIP_PLANNER
+#include "PlanMode.h"
+#endif
 #include "Property.h"
 
 #include "../Common/LoadCodecs.h"
@@ -56,6 +59,12 @@ struct CExtractOptionsBase
 
 struct CExtractOptions: public CExtractOptionsBase
 {
+#ifdef NSFWZIP_PLANNER
+  NPlan::Mode PlanMode = NPlan::Ordinary;
+  bool BesideSource = false;
+  bool CleanMetadata = true;
+  mutable int BatchConflict[4] = {};
+#endif
   bool StdInMode;
   bool StdOutMode;
   bool YesToAll;

@@ -1,16 +1,19 @@
 PROG = NSFW-ZipG.exe
 CFLAGS = $(CFLAGS) \
+  -DNSFWZIP_PLANNER -utf-8 \
   -DZ7_LANG \
   -DZ7_EXTERNAL_CODECS \
 
 !IFDEF UNDER_CE
 LIBS = $(LIBS) ceshell.lib Commctrl.lib
 !ELSE
-LIBS = $(LIBS) comctl32.lib htmlhelp.lib comdlg32.lib gdi32.lib
+LIBS = $(LIBS) comctl32.lib htmlhelp.lib comdlg32.lib gdi32.lib shlwapi.lib
 CFLAGS = $(CFLAGS) -DZ7_DEVICE_FILE
 !ENDIF
 
 GUI_OBJS = \
+  $O\PlannedExtract.obj \
+  $O\PlanConflict.obj \
   $O\BenchmarkDialog.obj \
   $O\CompressDialog.obj \
   $O\ExtractDialog.obj \

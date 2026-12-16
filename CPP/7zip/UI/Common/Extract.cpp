@@ -14,6 +14,9 @@
 #include "../Common/HashCalc.h"
 
 #include "Extract.h"
+#ifdef NSFWZIP_PLANNER
+#include "../GUI/PlannedExtract.h"
+#endif
 #include "SetProperties.h"
 
 using namespace NWindows;
@@ -360,6 +363,9 @@ HRESULT Extract(
 
   UInt64 totalPackProcessed = 0;
   bool thereAreNotOpenArcs = false;
+#ifdef NSFWZIP_PLANNER
+  UString planErrors;
+#endif
   
   for (i = 0; i < numArcs; i++)
   {
@@ -549,7 +555,7 @@ HRESULT Extract(
     if (arc.MTime.Def)
       arc.MTime.Set_From_FiTime(fi.MTime);
 
-    UInt64 packProcessed;
+    UInt64 packProcessed = 0;
     const bool calcCrc =
         #ifndef Z7_SFX
           (hash != NULL);
@@ -557,15 +563,39 @@ HRESULT Extract(
           false;
         #endif
 
-    RINOK(DecompressArchive(
-        codecs,
-        arcLink,
-        fi.Size + arcLink.VolumesSize,
-        wildcardCensor,
-        options,
-        calcCrc,
-        extractCallback, faeCallback, ecs,
-        errorMessage, packProcessed))
+#ifdef NSFWZIP_PLANNER
+    if (options.PlanMode != NPlan::Ordinary)
+    {
+      UString detail;
+      const HRESULT planned = NPlan::ExtractPlanned(arcLink, arcPathsFull[i], arcPathsFull, options,
+          fi.Size + arcLink.VolumesSize, faeCallback, ecs, detail);
+      if (planned == E_ABORT || planned == E_OUTOFMEMORY || planned == HRESULT_FROM_WIN32(ERROR_DISK_FULL))
+        return planned;
+      if (planned != S_OK)
+      {
+        if (!planErrors.IsEmpty())
+          planErrors.Add_LF();
+        if (multi)
+        {
+          planErrors += arcPathsFull[i];
+          planErrors.Add_LF();
+        }
+        planErrors += detail;
+      }
+    }
+    else
+#endif
+    {
+      RINOK(DecompressArchive(
+          codecs,
+          arcLink,
+          fi.Size + arcLink.VolumesSize,
+          wildcardCensor,
+          options,
+          calcCrc,
+          extractCallback, faeCallback, ecs,
+          errorMessage, packProcessed))
+    }
 
     if (!options.StdInMode)
       packProcessed = fi.Size + arcLink.VolumesSize;
@@ -589,5 +619,12 @@ HRESULT Extract(
   st.AltStreams_UnpackSize = ecs->AltStreams_UnpackSize;
   st.NumArchives = arcPaths.Size();
   st.PackSize = ecs->LocalProgressSpec->InSize;
+#ifdef NSFWZIP_PLANNER
+  if (!planErrors.IsEmpty())
+  {
+    errorMessage = planErrors;
+    return E_FAIL;
+  }
+#endif
   return S_OK;
 }

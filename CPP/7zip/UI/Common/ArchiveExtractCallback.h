@@ -486,6 +486,11 @@ public:
   CMyComPtr2_Create<ICompressProgressInfo, CLocalProgress> LocalProgressSpec;
 
   UInt64 NumFolders;
+#ifdef NSFWZIP_PLANNER
+  // GUI-only staging. Empty entries must never receive output.
+  const UStringVector *StageNames = NULL;
+  bool StageFailed = false;
+#endif
   UInt64 NumFiles;
   UInt64 NumAltStreams;
   UInt64 UnpackSize;

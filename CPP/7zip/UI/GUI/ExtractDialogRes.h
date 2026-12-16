@@ -5,6 +5,8 @@
 #define IDB_EXTRACT_SET_PATH         101
 #define IDC_EXTRACT_PATH_MODE        102
 #define IDC_EXTRACT_OVERWRITE_MODE   103
+#define IDC_PLAN_MODE                104
+#define IDT_PLAN_MODE                105
 
 #define IDE_EXTRACT_PASSWORD         120
 

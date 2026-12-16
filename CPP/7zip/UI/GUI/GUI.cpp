@@ -150,6 +150,37 @@ static int Main2()
   }
 
   CArcCmdLineOptions options;
+  const NPlan::Mode plan = NPlan::Parse(commandStrings[0]);
+  bool beside = true;
+  if (plan != NPlan::Ordinary)
+  {
+    UStringVector args;
+    args.Add(L"x");
+    args.Add(L"-an");
+    args.Add(L"-spd");
+    bool haveInput = false;
+    for (unsigned i = 1; i < commandStrings.Size(); ++i)
+    {
+      const UString &a = commandStrings[i];
+      if (a == L"--output")
+      {
+        if (!beside || ++i == commandStrings.Size() || commandStrings[i].IsEmpty())
+          return NExitCode::kUserError;
+        beside = false;
+        args.Add(UString(L"-o") + commandStrings[i]);
+      }
+      else
+      {
+        if (a.IsEmpty() || a.IsPrefixedBy("--") || a.Find(L'*') >= 0 || a.Find(L'?') >= 0)
+          return NExitCode::kUserError;
+        args.Add(UString(L"-ai!") + a);
+        haveInput = true;
+      }
+    }
+    if (!haveInput)
+      return NExitCode::kUserError;
+    commandStrings = args;
+  }
   CArcCmdLineParser parser;
 
   parser.Parse1(commandStrings, options);
@@ -265,6 +296,8 @@ static int Main2()
     ecs->Init();
 
     CExtractOptions eo;
+    eo.PlanMode = plan;
+    eo.BesideSource = plan != NPlan::Ordinary && beside;
     (CExtractOptionsBase &)eo = options.ExtractOptions;
     eo.StdInMode = options.StdInMode;
     eo.StdOutMode = options.StdOutMode;

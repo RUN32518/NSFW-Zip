@@ -1009,6 +1009,28 @@ void CPanel::ExtractArchives()
 {
   if (!_parentFolders.IsEmpty())
   {
+    // Only a complete selection at the root of an on-disk archive can
+    // be reopened for whole-archive planning. Keep partial copies intact.
+    CRecordVector<UInt32> selected;
+    Get_ItemIndices_Operated(selected);
+    UInt32 count = 0;
+    const CFolderLink &link = _parentFolders.Front();
+    if (_parentFolders.Size() == 1 && !link.IsVirtual && !link.FilePath.IsEmpty()
+        && GetFolderPath(_folder).IsEmpty() && _folder->GetNumberOfItems(&count) == S_OK
+        && (selected.IsEmpty() || selected.Size() == count))
+    {
+      UStringVector files;
+      const UString path = fs2us(link.FilePath);
+      files.Add(path);
+      const int split = path.ReverseFind_PathSepar() + 1;
+      UString out = path.Left((unsigned)split);
+      out += GetSubFolderNameForExtract2(path.Ptr((unsigned)split));
+      out.Add_PathSepar();
+      CContextMenuInfo ci;
+      ci.Load();
+      ::ExtractArchives(files, out, true, false, ci.WriteZone);
+      return;
+    }
     _panelCallback->OnCopy(false, false);
     return;
   }

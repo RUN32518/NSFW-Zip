@@ -8,6 +8,8 @@
 
 void SaveRegLang(const UString &path);
 void ReadRegLang(UString &path);
+bool ReadCleanMetadata();
+void SaveCleanMetadata(bool enabled);
 
 void SaveRegEditor(bool useEditor, const UString &path);
 void ReadRegEditor(bool useEditor, UString &path);

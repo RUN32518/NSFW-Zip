@@ -9,6 +9,9 @@
 #include "../../../Windows/Control/Edit.h"
 
 #include "../Common/ExtractMode.h"
+#ifdef NSFWZIP_PLANNER
+#include "../Common/PlanMode.h"
+#endif
 
 #include "../FileManager/DialogSize.h"
 
@@ -44,6 +47,13 @@ class CExtractDialog: public NWindows::NControl::CModalDialog
   NWindows::NControl::CEdit _passwordControl;
   NWindows::NControl::CComboBox _pathMode;
   NWindows::NControl::CComboBox _overwriteMode;
+#ifdef NSFWZIP_PLANNER
+  NWindows::NControl::CComboBox _mode;
+  UString _suggestedBase;
+  int _normalOverwrite = 0;
+  bool _ordinary = true;
+  bool OnCommand(unsigned code, unsigned id, LPARAM param) Z7_override;
+#endif
   #endif
 
   #ifndef Z7_SFX
@@ -75,6 +85,9 @@ public:
 
   UString DirPath;
   UString ArcPath;
+#ifdef NSFWZIP_PLANNER
+  NPlan::Mode PlanMode = NPlan::Ordinary;
+#endif
 
   #ifndef Z7_SFX
   UString Password;

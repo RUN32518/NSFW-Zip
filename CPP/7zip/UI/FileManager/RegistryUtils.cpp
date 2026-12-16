@@ -170,6 +170,8 @@ void CFmSettings::Load()
 
 void SaveLockMemoryEnable(bool enable) { Save7ZipOption(kLargePages, enable); }
 bool ReadLockMemoryEnable() { return Read7ZipOption(kLargePages, false); }
+bool ReadCleanMetadata() { return Read7ZipOption(TEXT("CleanMetadata"), true); }
+void SaveCleanMetadata(bool enabled) { Save7ZipOption(TEXT("CleanMetadata"), enabled); }
 
 static CSysString GetFlatViewName(UInt32 panelIndex)
 {

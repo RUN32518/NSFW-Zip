@@ -131,6 +131,10 @@ bool CSettingsPage::OnInit()
   st.Load();
 
   CheckButton(IDX_SETTINGS_SHOW_DOTS, st.ShowDots);
+  CheckButton(IDX_SETTINGS_CLEAN_METADATA, ReadCleanMetadata());
+  if (g_LangID.IsEqualTo_Ascii_NoCase("zh-cn"))
+    SetItemText(IDX_SETTINGS_CLEAN_METADATA,
+        L"\u81EA\u52A8\u6E05\u9664\u65E0\u5173\u6587\u4EF6\u548C\u6587\u4EF6\u5939");
   CheckButton(IDX_SETTINGS_SHOW_REAL_FILE_ICONS, st.ShowRealFileIcons);
   CheckButton(IDX_SETTINGS_FULL_ROW, st.FullRow);
   CheckButton(IDX_SETTINGS_SHOW_GRID, st.ShowGrid);
@@ -285,6 +289,7 @@ LONG CSettingsPage::OnApply()
     st.ShowSystemMenu = IsButtonCheckedBool(IDX_SETTINGS_SHOW_SYSTEM_MENU);
 
     st.Save();
+      SaveCleanMetadata(IsButtonCheckedBool(IDX_SETTINGS_CLEAN_METADATA));
     _wasChanged = false;
   }
 
@@ -425,6 +430,7 @@ bool CSettingsPage::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
       break;
     */
     case IDX_SETTINGS_SHOW_DOTS:
+    case IDX_SETTINGS_CLEAN_METADATA:
     case IDX_SETTINGS_SHOW_SYSTEM_MENU:
     case IDX_SETTINGS_SHOW_REAL_FILE_ICONS:
     case IDX_SETTINGS_FULL_ROW:

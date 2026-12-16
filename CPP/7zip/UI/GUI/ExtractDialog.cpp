@@ -225,6 +225,18 @@ bool CExtractDialog::OnInit()
 
   _pathMode.Attach(GetItem(IDC_EXTRACT_PATH_MODE));
   _overwriteMode.Attach(GetItem(IDC_EXTRACT_OVERWRITE_MODE));
+#ifdef NSFWZIP_PLANNER
+  const bool zh = g_LangID.IsEqualTo_Ascii_NoCase("zh-cn");
+  SetItemText(IDT_PLAN_MODE, zh ? L"解压方式" : L"Extraction mode:");
+  _mode.Attach(GetItem(IDC_PLAN_MODE));
+  _mode.AddString(zh ? L"普通解压" : L"Normal Extract");
+  _mode.AddString(zh ? L"智能解压" : L"Smart Extract");
+  _mode.AddString(zh ? L"重命名解压" : L"Extract and Rename");
+  _mode.AddString(zh ? L"重命名解压(消除)" : L"Extract and Rename (Collapse)");
+  _mode.AddString(zh ? L"重命名解压(合并)" : L"Extract and Rename (Flatten)");
+  _mode.AddString(zh ? L"重命名解压(全部)" : L"Extract and Rename (All Folders)");
+  _mode.SetCurSel(0);
+#endif
 
   AddComboItems(_pathMode, kPathMode_IDs, Z7_ARRAY_SIZE(kPathMode_IDs), kPathModeButtonsVals, PathMode);
   AddComboItems(_overwriteMode, kOverwriteMode_IDs, Z7_ARRAY_SIZE(kOverwriteMode_IDs), kOverwriteButtonsVals, OverwriteMode);
@@ -273,6 +285,46 @@ bool CExtractDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
   return CModalDialog::OnButtonClicked(buttonID, buttonHWND);
 }
 
+#ifdef NSFWZIP_PLANNER
+bool CExtractDialog::OnCommand(unsigned code, unsigned id, LPARAM param)
+{
+  if (id == IDC_PLAN_MODE && code == CBN_SELCHANGE)
+  {
+    const bool ordinary = _mode.GetCurSel() == 0;
+    if (_ordinary == ordinary)
+      return true;
+    if (_ordinary)
+      _normalOverwrite = _overwriteMode.GetCurSel();
+    _ordinary = ordinary;
+    EnableItem(IDE_EXTRACT_NAME, ordinary);
+    EnableItem(IDX_EXTRACT_NAME_ENABLE, ordinary);
+    EnableItem(IDC_EXTRACT_PATH_MODE, ordinary);
+    EnableItem(IDX_EXTRACT_ELIM_DUP, ordinary);
+    EnableItem(IDX_EXTRACT_NT_SECUR, ordinary);
+    EnableItem(IDC_EXTRACT_OVERWRITE_MODE, ordinary);
+    _overwriteMode.SetCurSel(ordinary ? _normalOverwrite : 0);
+    if (!_info.SplitDest.Val)
+    {
+      UString current, prefix, name;
+      _path.GetText(current);
+      if (!ordinary && current == DirPath)
+      {
+        SplitPathToParts_Smart(current, prefix, name);
+        if (!prefix.IsEmpty())
+        {
+          _suggestedBase = prefix;
+          _path.SetText(prefix);
+        }
+      }
+      else if (ordinary && !_suggestedBase.IsEmpty() && current == _suggestedBase)
+        _path.SetText(DirPath);
+    }
+    return true;
+  }
+  return CModalDialog::OnCommand(code, id, param);
+}
+#endif
+
 void CExtractDialog::OnButtonSetPath()
 {
   UString currentPath;
@@ -298,6 +350,9 @@ void AddUniqueString(UStringVector &list, const UString &s)
 
 void CExtractDialog::OnOK()
 {
+#ifdef NSFWZIP_PLANNER
+  PlanMode = (NPlan::Mode)_mode.GetCurSel();
+#endif
   #ifndef Z7_SFX
   int pathMode2 = kPathModeButtonsVals[_pathMode.GetCurSel()];
   if (PathMode != NExtract::NPathMode::kCurPaths ||
@@ -336,9 +391,14 @@ void CExtractDialog::OnOK()
     */
   }
 
-  if (!OverwriteMode_Force && _info.OverwriteMode != OverwriteMode)
-    _info.OverwriteMode_Force = true;
-  _info.OverwriteMode = OverwriteMode;
+#ifdef NSFWZIP_PLANNER
+  if (PlanMode == NPlan::Ordinary)
+#endif
+  {
+    if (!OverwriteMode_Force && _info.OverwriteMode != OverwriteMode)
+      _info.OverwriteMode_Force = true;
+    _info.OverwriteMode = OverwriteMode;
+  }
 
 
   #else
@@ -373,7 +433,11 @@ void CExtractDialog::OnOK()
   #ifndef Z7_SFX
   
   const bool splitDest = IsButtonCheckedBool(IDX_EXTRACT_NAME_ENABLE);
-  if (splitDest)
+  if (splitDest
+#ifdef NSFWZIP_PLANNER
+      && PlanMode == NPlan::Ordinary
+#endif
+      )
   {
     UString pathName;
     _pathName.GetText(pathName);
