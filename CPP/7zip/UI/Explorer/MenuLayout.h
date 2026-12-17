@@ -1,6 +1,7 @@
 #pragma once
 #include "../../../../C/NsfwZip.h"
 #include "ContextMenuFlags.h"
+#include "../../../Windows/Registry.h"
 
 // Stable layout IDs, independent of Shell command offsets and translated text.
 namespace NLayout {
@@ -39,11 +40,10 @@ struct Level {
 struct Layout {
   Level levels[2];
   void Load(UInt32 old,bool cascade) {
-    HKEY h;
+    NWindows::NRegistry::CKey h;
     DWORD type=0,n=sizeof(*this);
-    if (!RegOpenKeyExW(HKEY_CURRENT_USER,L"" NSFWZIP_REGISTRY,0,KEY_QUERY_VALUE,&h)) {
+    if (!h.Open(HKEY_CURRENT_USER,L"" NSFWZIP_REGISTRY,KEY_QUERY_VALUE)) {
       LONG err=RegQueryValueExW(h,L"MenuLayout1",NULL,&type,(BYTE*)this,&n);
-      RegCloseKey(h);
       if (!err && type==REG_BINARY && n==sizeof(*this) && levels[0].Valid(0) && levels[1].Valid(1)) return;
     }
     const Byte defaults[]={Root,Open,OpenAs,0,8,1,9,2,10,Sep,3,11,4,12,5,13,6,14,7,15,Sep,
@@ -66,11 +66,9 @@ struct Layout {
     }
   }
   bool Save() const {
-    HKEY h;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER,L"" NSFWZIP_REGISTRY,0,NULL,0,KEY_SET_VALUE,NULL,&h,NULL)) return false;
-    LONG err=RegSetValueExW(h,L"MenuLayout1",0,REG_BINARY,(const BYTE*)this,sizeof(*this));
-    RegCloseKey(h);
-    return err==0;
+    NWindows::NRegistry::CKey h;
+    return !h.Create(HKEY_CURRENT_USER,L"" NSFWZIP_REGISTRY) &&
+        !h.SetValue(L"MenuLayout1",this,sizeof(*this));
   }
 };
 inline UString Label(unsigned id,bool zh,const UString &target) {
@@ -78,6 +76,9 @@ inline UString Label(unsigned id,bool zh,const UString &target) {
     L"打开压缩包",L"打开压缩包 ▶",L"测试压缩包",L"添加到压缩包...",L"压缩并邮寄...",L"添加到 .7z",L"压缩为 .7z 并邮寄",L"添加到 .zip",L"压缩为 .zip 并邮寄",L"CRC SHA ▶",L"NSFW-Zip ▶"};
   const wchar_t *const en[]={L"Extract files",L"Extract Here",L"Extract to ",L"Smart Extract",L"Extract and Rename",L"Extract and Rename (Collapse)",L"Extract and Rename (Flatten)",L"Extract and Rename (All Folders)",
     L"Open archive",L"Open archive ▶",L"Test archive",L"Add to archive...",L"Compress and email...",L"Add to .7z",L"Email as .7z",L"Add to .zip",L"Email as .zip",L"CRC SHA ▶",L"NSFW-Zip ▶"};
+#ifdef NSFWZIP_PORTABLE
+  if (id==Root) return UString(L"NSFW-Zip Portable ▶");
+#endif
   if (id==Sep) return UString(L"────────────────");
   const unsigned k=id>=8?id-8:id;
   UString s((zh?cn:en)[k]);

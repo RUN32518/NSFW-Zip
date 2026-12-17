@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "Desktop.h"
+#include "../../../Windows/PortableSettings.h"
 
 namespace NDesk {
 using std::wstring;
@@ -20,10 +21,14 @@ using Records = vector<Record>;
 
 static wstring Path() {
   wchar_t buf[MAX_PATH];
+#ifdef NSFWZIP_PORTABLE
+  return NPortable::ConfigFile(buf,L"Passwords.dat") ? wstring(buf) : wstring();
+#else
   if (FAILED(SHGetFolderPathW(NULL,CSIDL_LOCAL_APPDATA,NULL,SHGFP_TYPE_CURRENT,buf))) return {};
   const wstring dir=wstring(buf)+L"\\NSFW-Zip";
   CreateDirectoryW(dir.c_str(),NULL);
   return dir+L"\\Passwords.dat";
+#endif
 }
 struct Blob {
   DATA_BLOB data = {};

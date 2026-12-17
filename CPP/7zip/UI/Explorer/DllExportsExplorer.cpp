@@ -42,9 +42,15 @@
 #include "RegistryContextMenu.h"
 
 // Keep the binary class ID in sync with NSFWZIP_CLSID (covered by the COM test).
+#ifdef NSFWZIP_PORTABLE
+Z7_DEFINE_GUID(CLSID_CZipContextMenu,
+    0x72e34d35, 0xc36f, 0x4a81,
+    0x94, 0x58, 0xd1, 0x7d, 0xe7, 0xe8, 0xa4, 0xda);
+#else
 Z7_DEFINE_GUID(CLSID_CZipContextMenu,
     0xb17aaf26, 0x905b, 0x482a,
     0xac, 0xab, 0xa9, 0x51, 0x7e, 0x06, 0x82, 0xd0);
+#endif
 
 using namespace NWindows;
 

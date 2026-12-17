@@ -57,7 +57,7 @@ static void associations(HKEY root) {
     using namespace NRegistryAssoc;
     const auto ext = L"Software\\Classes\\.zip";
     const auto other = L"Software\\Classes\\.zip\\OpenWithProgids";
-    const auto command = L"Software\\Classes\\NSFW-Zip.zip\\shell\\open\\command";
+    const auto command = L"Software\\Classes\\" NSFWZIP_WIDE(NSFWZIP_HANDLER) L".zip\\shell\\open\\command";
     put(root, ext, L"7-Zip.zip");
     put(root, other, L"keep");
     auto enable = [root]() {
@@ -65,7 +65,7 @@ static void associations(HKEY root) {
     };
     enable();
     enable();
-    CHECK(read(root, ext) == L"NSFW-Zip.zip");
+    CHECK(read(root, ext) == L"" NSFWZIP_WIDE(NSFWZIP_HANDLER) L".zip");
     CHECK(read(root, command) == L"NSFW-Zip.exe");
     CHECK(!DeleteShellExtensionInfo(root, L"zip"));
     CHECK(read(root, ext) == L"7-Zip.zip");
@@ -92,27 +92,33 @@ int wmain(int argc, wchar_t **argv) try {
     UString lang;
     ReadRegLang(lang);
     CHECK(lang == L"zh-cn");
+#ifdef NSFWZIP_PORTABLE
+    CHECK(read(HKEY_CURRENT_USER, L"Software\\NSFW-Zip", L"Lang").empty());
+#else
     CHECK(read(HKEY_CURRENT_USER, L"Software\\NSFW-Zip", L"Lang") == L"zh-cn");
+#endif
     CHECK(read(HKEY_CURRENT_USER, L"Software\\7-Zip", L"Lang").empty());
     associations(HKEY_CURRENT_USER);
     associations(HKEY_LOCAL_MACHINE);
     puts("PASS user preferences, user/machine ProgIDs, previous default and OpenWith");
     const auto original = L"*\\shellex\\ContextMenuHandlers\\7-Zip";
-    const auto current = L"*\\shellex\\ContextMenuHandlers\\NSFW-Zip";
+    const auto current = L"Software\\Classes\\*\\shellex\\ContextMenuHandlers\\" NSFWZIP_WIDE(NSFWZIP_HANDLER);
     const auto approved = L"Software\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Approved";
     const auto id = NSFWZIP_WIDE(NSFWZIP_CLSID);
+    put(HKEY_CURRENT_USER,L"Software\\Classes\\*\\shellex\\ContextMenuHandlers\\7-Zip",L"7-Zip");
     put(HKEY_CLASSES_ROOT, original, L"original");
     CHECK(add() == S_OK);
     CHECK(CheckContextMenuHandler(argv[1]));
-    CHECK(read(HKEY_CLASSES_ROOT, current) == id);
-    CHECK(!read(HKEY_LOCAL_MACHINE, approved, id).empty());
+    CHECK(read(HKEY_CURRENT_USER, current) == id);
+    CHECK(!read(HKEY_CURRENT_USER, approved, id).empty());
     CHECK(SetContextMenuHandler(false, L"wrong.dll") == ERROR_NOT_OWNER);
     CHECK(CheckContextMenuHandler(argv[1]));
     CHECK(remove() == S_OK);
     CHECK(!CheckContextMenuHandler(argv[1]));
-    CHECK(read(HKEY_CLASSES_ROOT, current).empty());
-    CHECK(read(HKEY_LOCAL_MACHINE, approved, id).empty());
+    CHECK(read(HKEY_CURRENT_USER, current).empty());
+    CHECK(read(HKEY_CURRENT_USER, approved, id).empty());
     CHECK(read(HKEY_CLASSES_ROOT, original) == L"original");
+    CHECK(read(HKEY_CURRENT_USER,L"Software\\Classes\\*\\shellex\\ContextMenuHandlers\\7-Zip")==L"7-Zip");
     puts("PASS isolated COM registration, ownership check, removal and original handler");
     return 0;
 } catch (const char *reason) {

@@ -1,6 +1,7 @@
 // GUI.cpp
 
 #include "StdAfx.h"
+#include "../../../Windows/PortableSettings.h"
 #include "../FileManager/Desktop.h"
 
 #ifdef _WIN32
@@ -502,6 +503,10 @@ int APIENTRY WinMain(HINSTANCE  hInstance, HINSTANCE /* hPrevInstance */,
   /* lpCmdLine */, int /* nCmdShow */)
 {
   g_hInstance = hInstance;
+#ifdef NSFWZIP_PORTABLE
+  NPortable::Store portable;
+  if (!NPortable::Ready(portable)) return 2;
+#endif
   
   #ifdef _WIN32
   NT_CHECK

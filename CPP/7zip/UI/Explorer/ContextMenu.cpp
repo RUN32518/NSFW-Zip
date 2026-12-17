@@ -642,7 +642,11 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU menu, UINT pos, UINT first, U
         mi.wID=first+_commandMap.Size()-1;
         mi.hSubMenu=nested;
         mi.hbmpUnchecked=settings.MenuIcons.Val?_bitmap:NULL;
+#ifdef NSFWZIP_PORTABLE
+        lstrcpyW(label,L"NSFW-Zip Portable");
+#else
         lstrcpyW(label,L"NSFW-Zip");
+#endif
         mi.dwTypeData=label;
       }
       else

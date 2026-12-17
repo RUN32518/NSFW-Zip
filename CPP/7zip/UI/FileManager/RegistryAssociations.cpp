@@ -22,7 +22,7 @@ static const TCHAR * const kClasses = TEXT("Software\\Classes\\");
 // static const TCHAR * const kShellNewKeyName = TEXT("ShellNew");
 // static const TCHAR * const kShellNewDataValueName = TEXT("Data");
 static const TCHAR * const kDefaultIconKeyName = TEXT("DefaultIcon");
-static const char * const k7zipPrefix = NSFWZIP_NAME ".";
+static const char * const k7zipPrefix = NSFWZIP_HANDLER ".";
 
 static CSysString GetExtProgramKeyName(const CSysString &ext)
 {
@@ -107,6 +107,30 @@ LONG DeleteShellExtensionInfo(HKEY hkey, const CSysString &ext)
     res = extKey.QueryValue(NULL, current);
     if (res != ERROR_SUCCESS && res != ERROR_FILE_NOT_FOUND)
       return res;
+    // When both editions were enabled in sequence, removing the older
+    // registration must not leave a dangling restore target in the newer one.
+#ifdef NSFWZIP_PORTABLE
+    const CSysString sibling = CSysString(NSFWZIP_NAME ".") + ext;
+#else
+    const CSysString sibling = CSysString(NSFWZIP_NAME "-Portable.") + ext;
+#endif
+    if (current == sibling)
+    {
+      CKey other, program;
+      CSysString reference, previous;
+      if (other.Open(hkey, GetFullKeyPath(hkey, sibling), KEY_QUERY_VALUE | KEY_SET_VALUE) == ERROR_SUCCESS &&
+          other.QueryValue(kPrevious, reference) == ERROR_SUCCESS && reference == id)
+      {
+        res = program.Open(hkey, idPath, KEY_QUERY_VALUE);
+        if (res == ERROR_SUCCESS)
+          res = program.QueryValue(kPrevious, previous);
+        if (res == ERROR_FILE_NOT_FOUND || (res == ERROR_SUCCESS && previous == sibling))
+          res = other.DeleteValue(kPrevious);
+        else if (res == ERROR_SUCCESS)
+          res = other.SetValue(kPrevious, previous);
+        if (res != ERROR_SUCCESS) return res;
+      }
+    }
     if (current == id)
     {
       CKey program;

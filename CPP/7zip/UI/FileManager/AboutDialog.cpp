@@ -46,7 +46,11 @@ bool CAboutDialog::OnInit()
   LangSetWindowText(*this, IDD_ABOUT);
   LangSetDlgItems(*this, kLangIDs, Z7_ARRAY_SIZE(kLangIDs));
   #endif
+#ifdef NSFWZIP_PORTABLE
+  SetItemText(IDT_ABOUT_VERSION, UString(NSFWZIP_NAME " " NSFWZIP_VERSION " Portable (" MY_CPU_NAME ")"));
+#else
   SetItemText(IDT_ABOUT_VERSION, UString(NSFWZIP_NAME " " NSFWZIP_VERSION " (" MY_CPU_NAME ")"));
+#endif
   UString base = L"Based on 7-Zip ";
   #ifdef Z7_LANG
   if (g_LangID.IsEqualTo_Ascii_NoCase("zh-cn"))

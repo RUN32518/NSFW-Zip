@@ -26,8 +26,8 @@ static LPCTSTR const k_ShellExtName = TEXT("NSFW-Zip Shell Extension");
 static LPCTSTR const k_Approved = TEXT("Software\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Approved");
 static LPCTSTR const k_Inproc = TEXT("InprocServer32");
 
-static LPCSTR const k_KeyPostfix_ContextMenu = "\\shellex\\ContextMenuHandlers\\" NSFWZIP_NAME;
-static LPCSTR const k_KeyPostfix_DragDrop    = "\\shellex\\DragDropHandlers\\" NSFWZIP_NAME;
+static LPCSTR const k_KeyPostfix_ContextMenu = "\\shellex\\ContextMenuHandlers\\" NSFWZIP_HANDLER;
+static LPCSTR const k_KeyPostfix_DragDrop    = "\\shellex\\DragDropHandlers\\" NSFWZIP_HANDLER;
 
 static LPCSTR const k_KeyName_File      = "*";
 static LPCSTR const k_KeyName_Folder    = "Folder";
@@ -92,9 +92,18 @@ static LONG MyRegistry_DeleteKey(HKEY parentKey, LPCTSTR name, UInt32 wow)
       (parentKey, GetUnicodeString(name), wow, 0);
 }
 
+// The extension is per user, like the installer. Never write through the
+// merged HKCR view, which can target the machine store.
+static CSysString UserClass(LPCTSTR name)
+{
+  CSysString key(TEXT("Software\\Classes\\"));
+  key += name;
+  return key;
+}
+
 static LONG MyRegistry_DeleteKey_HKCR(LPCTSTR name, UInt32 wow)
 {
-  return MyRegistry_DeleteKey(HKEY_CLASSES_ROOT, name, wow);
+  return MyRegistry_DeleteKey(HKEY_CURRENT_USER, UserClass(name), wow);
 }
 
 // static NSynchronization::CCriticalSection g_CS;
@@ -110,7 +119,7 @@ static CSysString Get_DragDropHandler_KeyName(LPCTSTR keyName)
 static bool CheckHandlerCommon(const AString &keyName, UInt32 wow)
 {
   CKey key;
-  if (key.Open(HKEY_CLASSES_ROOT, (CSysString)keyName, KEY_READ | wow) != ERROR_SUCCESS)
+  if (key.Open(HKEY_CURRENT_USER, UserClass((CSysString)keyName), KEY_READ | wow) != ERROR_SUCCESS)
     return false;
   CSysString value;
   if (key.QueryValue(NULL, value) != ERROR_SUCCESS)
@@ -128,7 +137,7 @@ bool CheckContextMenuHandler(const UString &path, UInt32 wow)
   
   {
     NRegistry::CKey key;
-    if (key.Open(HKEY_CLASSES_ROOT, s, KEY_READ | wow) != ERROR_SUCCESS)
+    if (key.Open(HKEY_CURRENT_USER, UserClass(s), KEY_READ | wow) != ERROR_SUCCESS)
       return false;
     UString regPath;
     if (key.QueryValue(NULL, regPath) != ERROR_SUCCESS)
@@ -171,7 +180,7 @@ LONG SetContextMenuHandler(bool setMode, const UString &path, UInt32 wow)
   {
     {
       CKey key;
-      res = MyCreateKey(key, HKEY_CLASSES_ROOT, s, wow);
+      res = MyCreateKey(key, HKEY_CURRENT_USER, UserClass(s), wow);
       if (res == ERROR_SUCCESS)
       {
         key.SetValue(NULL, k_ShellExtName);
@@ -189,7 +198,7 @@ LONG SetContextMenuHandler(bool setMode, const UString &path, UInt32 wow)
       return res;
     {
       CKey key;
-      if (MyCreateKey(key, HKEY_LOCAL_MACHINE, k_Approved, wow) == ERROR_SUCCESS)
+      if (MyCreateKey(key, HKEY_CURRENT_USER, k_Approved, wow) == ERROR_SUCCESS)
         key.SetValue(k_Clsid, k_ShellExtName);
     }
   }
@@ -200,7 +209,7 @@ LONG SetContextMenuHandler(bool setMode, const UString &path, UInt32 wow)
 
     CKey server;
     CSysString registered;
-    res = server.Open(HKEY_CLASSES_ROOT, s2, KEY_READ | wow);
+    res = server.Open(HKEY_CURRENT_USER, UserClass(s2), KEY_READ | wow);
     if (res != ERROR_SUCCESS)
       return res;
     if (server.QueryValue(NULL, registered) != ERROR_SUCCESS ||
@@ -214,7 +223,7 @@ LONG SetContextMenuHandler(bool setMode, const UString &path, UInt32 wow)
     if (res != ERROR_SUCCESS)
       return res;
     CKey approved;
-    if (approved.Open(HKEY_LOCAL_MACHINE, k_Approved, KEY_SET_VALUE | wow) == ERROR_SUCCESS)
+    if (approved.Open(HKEY_CURRENT_USER, k_Approved, KEY_SET_VALUE | wow) == ERROR_SUCCESS)
       approved.DeleteValue(k_Clsid);
   }
   }
@@ -231,7 +240,7 @@ LONG SetContextMenuHandler(bool setMode, const UString &path, UInt32 wow)
       if (setMode)
       {
         CKey key;
-        res = MyCreateKey(key, HKEY_CLASSES_ROOT, s, wow);
+        res = MyCreateKey(key, HKEY_CURRENT_USER, UserClass(s), wow);
         if (res == ERROR_SUCCESS)
           res = key.SetValue(NULL, k_Clsid);
       }

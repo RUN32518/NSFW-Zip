@@ -1,6 +1,7 @@
 // FM.cpp
 
 #include "StdAfx.h"
+#include "../../../Windows/PortableSettings.h"
 #include "Desktop.h"
 
 #include "../../../Common/MyWindows.h"
@@ -818,6 +819,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /* hPrevInstance */,
     /* lpCmdLine */, int nCmdShow)
 {
   g_hInstance = hInstance;
+#ifdef NSFWZIP_PORTABLE
+  NPortable::Store portable;
+  if (!NPortable::Ready(portable)) return 2;
+#endif
 
   try
   {

@@ -54,7 +54,7 @@ int wmain(int argc,wchar_t **argv) {
       CHECK(mi.wID>0 && mi.wID<=HRESULT_CODE(hr));
       context->GetCommandString(mi.wID-1,GCS_VERBW,nullptr,(LPSTR)verb,512);
       wprintf(L"%d|%s|%s\n",level,name,verb);
-      if (wcscmp(name,L"NSFW-Zip")==0) child=mi.hSubMenu;
+      if (wcscmp(name,L"NSFW-Zip")==0 || wcscmp(name,L"NSFW-Zip Portable")==0) child=mi.hSubMenu;
       if (argc==4 && *verb && wcscmp(verb,argv[3])==0 && !mi.hSubMenu) action=(int)mi.wID-1;
     }
   }

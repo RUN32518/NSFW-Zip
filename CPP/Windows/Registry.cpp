@@ -9,6 +9,9 @@
 #include "../Common/StringConvert.h"
 #endif
 #include "Registry.h"
+#ifdef NSFWZIP_PORTABLE
+#include "PortableSettings.h"
+#endif
 
 #ifndef _UNICODE
 extern bool g_IsNT;
@@ -39,6 +42,11 @@ LONG CKey::Create(HKEY parentKey, LPCTSTR keyName,
     LPSECURITY_ATTRIBUTES securityAttributes, LPDWORD disposition) throw()
 {
   MY_ASSUME(parentKey != NULL);
+#ifdef NSFWZIP_PORTABLE
+  NPortable::Store store;
+  const LONG status = store.Redirect(parentKey,keyName);
+  if (status != ERROR_SUCCESS) return status;
+#endif
   DWORD dispositionReal;
   HKEY key = NULL;
   LONG res = RegCreateKeyEx(parentKey, keyName, 0, keyClass,
@@ -56,6 +64,11 @@ LONG CKey::Create(HKEY parentKey, LPCTSTR keyName,
 LONG CKey::Open(HKEY parentKey, LPCTSTR keyName, REGSAM accessMask) throw()
 {
   MY_ASSUME(parentKey != NULL);
+#ifdef NSFWZIP_PORTABLE
+  NPortable::Store store;
+  const LONG status = store.Redirect(parentKey,keyName);
+  if (status != ERROR_SUCCESS) return status;
+#endif
   HKEY key = NULL;
   LONG res = RegOpenKeyEx(parentKey, keyName, 0, accessMask, &key);
   if (res == ERROR_SUCCESS)

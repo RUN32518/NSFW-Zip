@@ -1,10 +1,12 @@
 # Build the current NSFW-Zip Windows desktop sources (not the pinned baseline).
 [CmdletBinding()]
-param([string]$VisualStudioPath)
+param([string]$VisualStudioPath, [switch]$Portable)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$work = Join-Path $root ("build\desktop-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$flavor = if ($Portable) { 'portable' } else { 'desktop' }
+$work = Join-Path $root ("build\$flavor-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $out = Join-Path $root 'dist\NSFW-Zip-x64'
+if ($Portable) { $out += '-Portable' }
 if (!$VisualStudioPath) {
     $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
     $VisualStudioPath = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -34,7 +36,8 @@ foreach ($target in $targets.Keys) {
     Write-Host "Compiling $name"
     Push-Location "$work\CPP\7zip\$target"
     try {
-        & $env:ComSpec /d /c ('call "' + $vars + '" && nmake /NOLOGO PLATFORM=x64') *> "$work\$name.log"
+        $define = if ($Portable -and $name.StartsWith('NSFW-Zip')) { 'set "CL=/DNSFWZIP_PORTABLE" && ' } else { '' }
+        & $env:ComSpec /d /c ('call "' + $vars + '" && ' + $define + 'nmake /NOLOGO PLATFORM=x64') *> "$work\$name.log"
         if ($LASTEXITCODE) {
             Get-Content "$work\$name.log" -Tail 20
             throw "Compile failed: $target"
