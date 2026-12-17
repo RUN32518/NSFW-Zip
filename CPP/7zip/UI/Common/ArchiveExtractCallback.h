@@ -431,6 +431,20 @@ private:
 #endif
 // #endif
 
+#ifdef NSFWZIP_PLANNER
+  struct CVerifiedOutput
+  {
+    FString Path, RenameExistingTo;
+    bool Defer = false, Replace = false, DeletePending = false;
+    bool Create(COutFileStream &stream, const FString &dest);
+    bool Keep(HANDLE handle);
+    HRESULT Commit(const FString &dest);
+    HRESULT Discard();
+    ~CVerifiedOutput() { Discard(); }
+  } _pending;
+  HRESULT AbortPending();
+  HRESULT FinishPending();
+#endif
   COutFileStream *_outFileStreamSpec;
   CMyComPtr<ISequentialOutStream> _outFileStream;
 
@@ -490,6 +504,7 @@ public:
   // GUI-only staging. Empty entries must never receive output.
   const UStringVector *StageNames = NULL;
   bool StageFailed = false;
+  CByteBuffer CompletedItems;
 #endif
   UInt64 NumFiles;
   UInt64 NumAltStreams;

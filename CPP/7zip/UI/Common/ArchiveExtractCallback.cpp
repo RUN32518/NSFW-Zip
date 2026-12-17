@@ -1237,12 +1237,136 @@ void CArchiveExtractCallback::CreateFolders()
 
 
 
+#ifdef NSFWZIP_PLANNER
+// Ordinary encrypted entries use one private sibling. The optional archive
+// planner already stages its own outputs. No copy across volumes is allowed.
+namespace {
+bool SetDeletePending(HANDLE handle, BOOL remove)
+{
+  // The upstream headers target pre-Vista. FileDispositionInfo = 4.
+  typedef BOOL (WINAPI *SetInfo)(HANDLE, int, void *, DWORD);
+  static const SetInfo fn = Z7_GET_PROC_ADDRESS(SetInfo, GetModuleHandleW(L"kernel32.dll"),
+      "SetFileInformationByHandle");
+  return fn && fn(handle, 4, &remove, sizeof(remove));
+}
+
+bool PublishOutput(const FString &src, const FString &dest, bool replace)
+{
+  using namespace NName;
+  const DWORD flags = replace ? MOVEFILE_REPLACE_EXISTING : 0;
+  IF_USE_MAIN_PATH_2(src, dest)
+  {
+    if (MoveFileExW(src, dest, flags)) return true;
+  }
+#ifdef Z7_LONG_PATH
+  if (USE_SUPER_PATH_2)
+  {
+    UString from, to;
+    if (GetSuperPaths(src, dest, from, to, USE_MAIN_PATH_2))
+      return MoveFileExW(from, to, flags) != FALSE;
+  }
+#endif
+  return false;
+}
+}
+
+bool CArchiveExtractCallback::CVerifiedOutput::Create(COutFileStream &stream, const FString &dest)
+{
+  GUID id;
+  wchar_t token[40];
+  if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, token, 40))
+  {
+    SetLastError(ERROR_GEN_FAILURE);
+    return false;
+  }
+  FString sibling = dest.Left((unsigned)(dest.ReverseFind_PathSepar() + 1));
+  sibling += L".nsz-";
+  sibling += token;
+  sibling += L".tmp";
+  stream.ProcessedSize = 0;
+  Path = sibling;
+  if (!stream.File.CreatePrivateOutput(Path))
+  {
+    Path.Empty();
+    return false;
+  }
+  // On supported filesystems Windows cleans up even on process termination.
+  // Otherwise the normal abort/close path still removes the private file.
+  DeletePending = SetDeletePending(stream.File.GetHandle(), TRUE);
+  return true;
+}
+
+bool CArchiveExtractCallback::CVerifiedOutput::Keep(HANDLE handle)
+{
+  if (DeletePending && !SetDeletePending(handle, FALSE))
+    return false;
+  DeletePending = false;
+  return true;
+}
+
+HRESULT CArchiveExtractCallback::CVerifiedOutput::Discard()
+{
+  if (!Path.IsEmpty() && !DeletePending && !DeleteFileAlways(Path) &&
+      GetLastError() != ERROR_FILE_NOT_FOUND)
+    return GetLastError_noZero_HRESULT();
+  Path.Empty();
+  RenameExistingTo.Empty();
+  DeletePending = Defer = Replace = false;
+  return S_OK;
+}
+
+HRESULT CArchiveExtractCallback::CVerifiedOutput::Commit(const FString &dest)
+{
+  NFind::CFileInfo existing;
+  bool restoreReadOnly = false;
+  if (!RenameExistingTo.IsEmpty())
+  {
+    if (!MyMoveFile(dest, RenameExistingTo))
+      return GetLastError_noZero_HRESULT();
+  }
+  else if (Replace && existing.Find(dest) && existing.IsReadOnly() && !existing.HasReparsePoint())
+  {
+    if (!SetFileAttrib(dest, existing.Attrib & ~(DWORD)FILE_ATTRIBUTE_READONLY))
+      return GetLastError_noZero_HRESULT();
+    restoreReadOnly = true;
+  }
+  if (!PublishOutput(Path, dest, Replace))
+  {
+    const HRESULT error = GetLastError_noZero_HRESULT();
+    if (restoreReadOnly) SetFileAttrib(dest, existing.Attrib);
+    if (!RenameExistingTo.IsEmpty() && !MyMoveFile(RenameExistingTo, dest))
+      return GetLastError_noZero_HRESULT();
+    return error;
+  }
+  Path.Empty();
+  return S_OK;
+}
+
+HRESULT CArchiveExtractCallback::AbortPending()
+{
+  if (!_pending.Path.IsEmpty() && _outFileStream)
+  {
+    const HRESULT hr = _outFileStreamSpec->Close();
+    _outFileStream.Release();
+    RINOK(hr)
+  }
+  return _pending.Discard();
+}
+
+HRESULT CArchiveExtractCallback::FinishPending()
+{
+  if (!_pending.Keep(_outFileStreamSpec->File.GetHandle()))
+    return GetLastError_noZero_HRESULT();
+  RINOK(CloseFile())
+  return _pending.Commit(_diskFilePath);
+}
+#endif
+
 /*
   CheckExistFile(fullProcessedPath)
     it can change: fullProcessedPath, _isRenamed, _overwriteMode
   (needExit = true) means that we must exit GetStream() even for S_OK result.
 */
-
 HRESULT CArchiveExtractCallback::CheckExistFile(FString &fullProcessedPath, bool &needExit)
 {
   needExit = true; // it was set already before
@@ -1313,6 +1437,11 @@ HRESULT CArchiveExtractCallback::CheckExistFile(FString &fullProcessedPath, bool
         return E_FAIL;
       }
       // MyMoveFile can rename folders. So it's OK to use it for folders too
+#ifdef NSFWZIP_PLANNER
+      if (_pending.Defer)
+        _pending.RenameExistingTo = existPath;
+      else
+#endif
       if (!MyMoveFile(fullProcessedPath, existPath))
       {
         RINOK(SendMessageError2_with_LastError(kCantRenameFile, existPath, fullProcessedPath))
@@ -1321,6 +1450,16 @@ HRESULT CArchiveExtractCallback::CheckExistFile(FString &fullProcessedPath, bool
     }
     else // not Rename*
     {
+#ifdef NSFWZIP_PLANNER
+      if (_pending.Defer)
+      {
+        if (fileInfo.IsDir())
+          return SendMessageError(kCantOpenOutFile, fullProcessedPath);
+        _pending.Replace = true;
+        needExit = false;
+        return S_OK;
+      }
+#endif
       if (fileInfo.IsDir())
       {
         // do we need to delete all files in folder?
@@ -1448,6 +1587,14 @@ HRESULT CArchiveExtractCallback::GetExtractStream(CMyComPtr<ISequentialOutStream
   }
   else if (!_isSplit)
   {
+#ifdef NSFWZIP_PLANNER
+    _pending.Defer = !StageNames && _encrypted && !isAnti && !_item.IsAltStream &&
+        !_fi.IsLinuxSymLink() && !_fi.IsReparse()
+#ifdef SUPPORT_LINKS
+        && _link.LinkPath.IsEmpty() && _hardLinks.IDs.IsEmpty()
+#endif
+        ;
+#endif
     RINOK(CheckExistFile(fullProcessedPath, needExit))
     if (needExit)
       return S_OK;
@@ -1574,7 +1721,12 @@ HRESULT CArchiveExtractCallback::GetExtractStream(CMyComPtr<ISequentialOutStream
 #endif
   
   // printf("\n GetExtractStream Create_ALWAYS_or_Open_ALWAYS : %s\n", fullProcessedPath.Ptr());
-  if (!_outFileStreamSpec->Create_ALWAYS_or_Open_ALWAYS(fullProcessedPath, !_isSplit))
+  const bool created =
+#ifdef NSFWZIP_PLANNER
+      _pending.Defer ? _pending.Create(*_outFileStreamSpec, fullProcessedPath) :
+#endif
+      _outFileStreamSpec->Create_ALWAYS_or_Open_ALWAYS(fullProcessedPath, !_isSplit);
+  if (!created)
   {
     // if (::GetLastError() != ERROR_FILE_EXISTS || !isSplit)
     {
@@ -1712,6 +1864,9 @@ Z7_COM7F_IMF(CArchiveExtractCallback::GetStream(const UInt32 index, ISequentialO
   _hashStreamWasUsed = false;
   #endif
 
+#ifdef NSFWZIP_PLANNER
+  RINOK(AbortPending())
+#endif
   _outFileStream.Release();
   _bufPtrSeqOutStream.Release();
 
@@ -2101,7 +2256,12 @@ HRESULT CArchiveExtractCallback::CloseFile()
         FindExt2(kOfficeExtensions, fs2us(_diskFilePath)))
     {
       // we must write zone file before setting of timestamps
-      if (!WriteZoneFile_To_BaseFile(_diskFilePath, ZoneBuf))
+      const FString &zonePath =
+#ifdef NSFWZIP_PLANNER
+          !_pending.Path.IsEmpty() ? _pending.Path :
+#endif
+          _diskFilePath;
+      if (!WriteZoneFile_To_BaseFile(zonePath, ZoneBuf))
       {
         // we can't write it in FAT
         // SendMessageError_with_LastError("Can't write Zone.Identifier stream", path);
@@ -2876,7 +3036,27 @@ Z7_COM7F_IMF(CArchiveExtractCallback::SetOperationResult(Int32 opRes))
 
   #endif // Z7_SFX
 
-  RINOK(CloseReparseAndFile())
+#ifdef NSFWZIP_PLANNER
+  if (!_pending.Path.IsEmpty())
+  {
+    if (opRes != NArchive::NExtract::NOperationResult::kOK || _itemFailure || !_extractMode)
+    {
+      RINOK(AbortPending())
+      return _extractCallback2->SetOperationResult(opRes, BoolToInt(_encrypted));
+    }
+    const HRESULT hr = FinishPending();
+    if (hr != S_OK)
+    {
+      RINOK(AbortPending())
+      RINOK(SendMessageError_with_Error(hr, "Cannot publish verified file", _diskFilePath))
+      return hr;
+    }
+  }
+  else
+#endif
+  {
+    RINOK(CloseReparseAndFile())
+  }
   
 #ifdef Z7_USE_SECURITY_CODE
   RINOK(SetSecurityInfo(_index, _diskFilePath))
@@ -2909,6 +3089,11 @@ Z7_COM7F_IMF(CArchiveExtractCallback::SetOperationResult(Int32 opRes))
 
   SET_OWNER
 
+#ifdef NSFWZIP_PLANNER
+  if (_extractMode && opRes == NArchive::NExtract::NOperationResult::kOK &&
+      !_itemFailure && _index < CompletedItems.Size())
+    CompletedItems[_index] = 1;
+#endif
   return _extractCallback2->SetOperationResult(opRes, BoolToInt(_encrypted));
   
   COM_TRY_END
@@ -3250,6 +3435,10 @@ HRESULT CArchiveExtractCallback::SetDirsTimes()
 
 HRESULT CArchiveExtractCallback::CloseArc()
 {
+#ifdef NSFWZIP_PLANNER
+  // Cancellation and write failures may bypass SetOperationResult entirely.
+  RINOK(AbortPending())
+#endif
   // we call CloseReparseAndFile() here because we can have non-closed file in some cases?
   HRESULT res = CloseReparseAndFile();
 #ifdef SUPPORT_LINKS

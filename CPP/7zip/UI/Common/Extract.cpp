@@ -108,6 +108,13 @@ static HRESULT DecompressArchive(
     UInt32 numItems;
     RINOK(archive->GetNumberOfItems(&numItems))
     
+#ifdef NSFWZIP_PLANNER
+    if (ecs->CompletedItems.Size() != numItems)
+    {
+      ecs->CompletedItems.Alloc(numItems);
+      if (numItems) memset(ecs->CompletedItems, 0, numItems);
+    }
+#endif
     CReadArcItem item;
 
     for (UInt32 i = 0; i < numItems; i++)
@@ -176,6 +183,11 @@ static HRESULT DecompressArchive(
       }
 #endif
 
+#ifdef NSFWZIP_PLANNER
+      // A password retry reopens the archive. Do not overwrite the files
+      // already written by a previous attempt in this task.
+      if (ecs->CompletedItems[i]) continue;
+#endif
       realIndices.Add(i);
     }
     
@@ -185,38 +197,6 @@ static HRESULT DecompressArchive(
       return callback->ExtractResult(S_OK);
     }
   }
-
-#ifdef NSFWZIP_PLANNER
-  // The ordinary extractor opens (and can truncate) the output before it
-  // requests a password. Test one encrypted entry before touching disk.
-  if (!options.StdInMode && !options.TestMode && !options.StdOutMode)
-  {
-    FOR_VECTOR(j, realIndices)
-    {
-      const UInt32 index = realIndices[j];
-      bool encrypted = false;
-      if (Archive_GetItemBoolProp(archive, index, kpidEncrypted, encrypted) != S_OK || !encrypted)
-        continue;
-      CArchiveExtractCallback *probe = new CArchiveExtractCallback;
-      CMyComPtr<IArchiveExtractCallback> guard(probe);
-      probe->InitForMulti(false, options.PathMode, options.OverwriteMode, options.ZoneMode, false);
-      probe->InitBeforeNewArchive();
-      probe->Init(options.NtOptions, NULL, &arc, callbackFAE, false, true,
-          FString(), removePathParts, false, packSize);
-      CArchiveExtractCallback_Closer closeProbe(probe);
-      const HRESULT checked = archive->Extract(&index, 1, 1, guard);
-      if (checked == HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION) && NDesk::zip)
-      {
-        NDesk::retry = true;
-        NDesk::retryMessage = NError::MyFormatMessage(checked);
-      }
-      RINOK(checked)
-      RINOK(closeProbe.Close())
-      if (NDesk::retry || NDesk::skip) return E_ABORT;
-      break;
-    }
-  }
-#endif
 
   if (elimIsPossible)
   {
@@ -420,6 +400,7 @@ HRESULT Extract(
       desktop->PasswordIsDefined=false;
       NDesk::passwordCP=initialPasswordCP;
     }
+    ecs->CompletedItems.Free();
     const UInt64 beforePackSize=totalPackSize;
 retryArchive:
     if (NDesk::retry)

@@ -333,6 +333,10 @@ class COutFile: public CFileBase
 {
   bool Open_Disposition(CFSTR fileName, DWORD creationDisposition);
 public:
+#ifdef NSFWZIP_PLANNER
+  bool CreatePrivateOutput(CFSTR path)
+    { return Create(path, GENERIC_WRITE | DELETE, 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL); }
+#endif
   bool Open(CFSTR fileName, DWORD shareMode, DWORD creationDisposition, DWORD flagsAndAttributes);
   bool Open_EXISTING(CFSTR fileName)
     { return Open_Disposition(fileName, OPEN_EXISTING); }
