@@ -430,6 +430,10 @@ struct Planner {
         e->output = Resolve(f.output, leaves[i], reserved, e->overwrite, e);
       }
     }
+    opt.OutputBase=base.c_str();
+    opt.ActualFolder=(!direct ? tree[root].output :
+        (tree[0].children.size()==1 && tree[0].files.empty() ?
+          tree[tree[0].children.begin()->second].output : base)).c_str();
     if (direct) tree[root].output.clear(); // base already exists
   }
 
@@ -509,6 +513,20 @@ static void Decode(const CArc &arc, Stage &stage, const CRecordVector<UInt32> &i
 }
 } // namespace
 
+HRESULT DecodeTar(const CArc &arc,const FString &dir,const CExtractOptions &options,
+    IFolderArchiveExtractCallback *ui,CArchiveExtractCallback *ecs)
+try {
+  Stage stage;
+  stage.path=dir.Ptr();
+  stage.names.Add(L"content.tar");
+  CRecordVector<UInt32> indices;
+  indices.Add(0);
+  Decode(arc,stage,indices,options,0,ui,ecs);
+  stage.path.clear(); // the batch owns the TAR until the inner handler closes
+  return S_OK;
+} catch (HRESULT hr) { return hr; }
+  catch (const wstring &) { return E_FAIL; }
+
 HRESULT ExtractPlanned(const CArchiveLink &link, const UString &src,
     const UStringVector &sources, const CExtractOptions &options, UInt64 packSize,
     IFolderArchiveExtractCallback *ui, CArchiveExtractCallback *ecs, UString &error)
@@ -525,7 +543,7 @@ try {
   Guard ancestors;
   Stage stage;
   vector<Entry> entries;
-  CRecordVector<UInt32> probes, output;
+  CRecordVector<UInt32> probes, output, filtered;
   for (UInt32 i = 0; i < count; ++i) {
     if ((i & 255) == 0) Check(ui->SetCompleted(NULL));
     stage.names.AddNew();
@@ -538,7 +556,14 @@ try {
     Check(arc.GetItem(i,item));
     wstring path(item.Path.Ptr(),item.Path.Len());
     auto parts = Parts(path,item.IsDir);
-    if (parts.empty() || (options.CleanMetadata && Metadata(parts,item.IsDir))) continue;
+    if (parts.empty() || (options.CleanMetadata && Metadata(parts,item.IsDir))) {
+      if (options.DeleteSource && !item.IsDir) {
+        RejectSpecial(arc.Archive,i,path);
+        stage.names[i]=(std::to_wstring(i)+L".filtered").c_str();
+        filtered.Add(i);
+      }
+      continue;
+    }
     RejectSpecial(arc.Archive,i,path);
     Entry e;
     e.index = i;
@@ -562,14 +587,15 @@ try {
   if (entries.empty())
     Fail(Text(L"没有有效内容，已保留源文件。", L"No valid content. Source retained."),source);
   ancestors.Base(base);
-  if (!probes.IsEmpty()) {
+  if (!probes.IsEmpty() || !filtered.IsEmpty()) {
     stage.Create(base);
+    Decode(arc,stage,filtered,options,packSize,ui,ecs);
     Decode(arc,stage,probes,options,packSize,ui,ecs);
     for (auto &e: entries)
       if (e.probed && AppleDouble(stage.File(e.index))) e.parts.clear();
   }
   Planner plan(options,protectedFiles);
-  plan.Build(entries,base,BaseName(source,link));
+  plan.Build(entries,base,options.CompoundName.IsEmpty()?BaseName(source,link):wstring(options.CompoundName.Ptr()));
   for (auto &e : entries)
     if (!e.output.empty() && !e.probed) output.Add(e.index);
   if (!output.IsEmpty() && stage.path.empty()) stage.Create(base);

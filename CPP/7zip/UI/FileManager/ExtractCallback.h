@@ -235,6 +235,7 @@ public:
   bool MultiArcMode;
   bool ProcessAltStreams;
   bool StreamMode; // set to true, if you want the callee to call GetStream7()
+  UInt32 IssueCount = 0;
   bool ThereAreMessageErrors;
   bool Src_Is_IO_FS_Folder;
 

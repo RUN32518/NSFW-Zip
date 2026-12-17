@@ -16,6 +16,7 @@
 #include "Extract.h"
 #ifdef NSFWZIP_PLANNER
 #include "../GUI/PlannedExtract.h"
+#include "../GUI/Batch.h"
 #include "../FileManager/Desktop.h"
 #include "../FileManager/ExtractCallback.h"
 #endif
@@ -59,6 +60,36 @@ static HRESULT DecompressArchive(
   UStringVector removePathParts;
 
   FString outDir = options.OutputDir;
+#ifdef NSFWZIP_PLANNER
+  if (options.BesideSource || options.NamedFolder)
+  {
+    const UString &source=NDesk::archive;
+    const int slash=source.ReverseFind_PathSepar()+1;
+    if (options.BesideSource) outDir=us2fs(source.Left((unsigned)slash));
+    options.OutputBase=fs2us(outDir);
+    if (options.NamedFolder)
+    {
+      UString leaf=source.Ptr((unsigned)slash);
+      const int dot=leaf.ReverseFind(L'.');
+      if (dot>0) leaf.DeleteFrom((unsigned)dot);
+      if (!options.CompoundName.IsEmpty()) leaf=options.CompoundName;
+      else if (!arcLink.VolumePaths.IsEmpty())
+      {
+        const int suffix=leaf.ReverseFind(L'.');
+        if (suffix>0)
+        {
+          const UString ext=leaf.Ptr((unsigned)suffix+1);
+          if (ext.IsEqualTo_Ascii_NoCase("7z") || ext.IsEqualTo_Ascii_NoCase("zip") ||
+              ext.IsPrefixedBy_Ascii_NoCase("part"))
+            leaf.DeleteFrom((unsigned)suffix);
+        }
+      }
+      outDir+=us2fs(Get_Correct_FsFile_Name(leaf));
+      NName::NormalizeDirPathPrefix(outDir);
+    }
+  }
+  else
+#endif
   if (options.OutDirMode != NExtractOutDirMode::k_Direct)
   {
     UString replaceName = arc.DefaultName;
@@ -81,6 +112,17 @@ static HRESULT DecompressArchive(
       outDir.Replace(FString("*"), correctedName);
   }
 
+#ifdef NSFWZIP_PLANNER
+  options.ActualFolder=fs2us(outDir);
+  if (options.OutputBase.IsEmpty()) {
+    options.OutputBase=options.ActualFolder;
+    if (options.OutputDir.Find(L'*')>=0 || options.OutDirMode==NExtractOutDirMode::k_AddArcName) {
+      UString parent=options.OutputBase;
+      if (!parent.IsEmpty() && IsPathSepar(parent.Back())) parent.DeleteBack();
+      options.OutputBase=parent.Left((unsigned)(parent.ReverseFind_PathSepar()+1));
+    }
+  }
+#endif
   bool elimIsPossible = false;
   UString elimPrefix; // only pure name without dir delimiter
   FString outDirReduced = outDir;
@@ -109,6 +151,8 @@ static HRESULT DecompressArchive(
     RINOK(archive->GetNumberOfItems(&numItems))
     
 #ifdef NSFWZIP_PLANNER
+    if (options.ActualFolder==options.OutputBase && !options.NamedFolder && NDesk::Read(L"OpenOutput")==1)
+      ecs->TrackRoot=options.ActualFolder;
     if (ecs->CompletedItems.Size() != numItems)
     {
       ecs->CompletedItems.Alloc(numItems);
@@ -334,6 +378,10 @@ HRESULT Extract(
     if (!options.StdInMode)
     {
       const FString arcPath = us2fs(arcPaths[i]);
+#ifdef NSFWZIP_PLANNER
+      // Check again per task so a missing input cannot cancel unrelated archives.
+      if (!fi.Find_FollowLink(arcPath) || fi.IsDir()) fi.Size=0;
+#else
       if (!fi.Find_FollowLink(arcPath))
       {
         const HRESULT errorCode = GetLastError_noZero_HRESULT();
@@ -346,6 +394,7 @@ HRESULT Extract(
         SetErrorMessage("The item is a directory", arcPath, errorCode, errorMessage);
         return errorCode;
       }
+#endif
     }
     arcSizes.Add(fi.Size);
     totalPackSize += fi.Size;
@@ -379,6 +428,8 @@ HRESULT Extract(
   bool thereAreNotOpenArcs = false;
 #ifdef NSFWZIP_PLANNER
   UString planErrors;
+  NBatch::Jobs jobs(arcPathsFull,options);
+  unsigned tasks=0;
   CExtractCallbackImp *desktop = static_cast<CExtractCallbackImp *>(extractCallback);
   const UInt32 initialPasswordCP=NDesk::passwordCP;
   NDesk::batch=multi;
@@ -386,15 +437,30 @@ HRESULT Extract(
   NDesk::reuse=false;
 #endif
   
-  for (i = 0; i < numArcs; i++)
+  for (unsigned pos=0;pos<numArcs;pos++)
   {
+#ifdef NSFWZIP_PLANNER
+    i=jobs.Index(pos);
+#else
+    i=pos;
+#endif
     if (skipArcs[i])
       continue;
 #ifdef NSFWZIP_PLANNER
-    NDesk::archive=arcPaths[i];
+    if (!jobs.Begin(i,planErrors)) { totalPackProcessed+=arcSizes[i]; continue; }
+    ++tasks;
+    const UInt32 issues=desktop->IssueCount;
+    bool complete=true;
+    ecs->Incomplete=false;
+    ecs->Inputs=&arcPathsFull;
+    ecs->Volumes=NULL;
+    ecs->TrackRoot.Empty();
+    ecs->SingleFolder.Empty();
+    ecs->MultipleOutputs=false;
+    NDesk::archive=options.StdInMode?arcPaths[i]:arcPathsFull[i];
     NDesk::zip=NDesk::ZipPath(arcPaths[i]);
     NDesk::retryMessage.Empty();
-    if (i && !NDesk::reuse)
+    if (tasks>1 && !NDesk::reuse)
     {
       desktop->Password.Empty();
       desktop->PasswordIsDefined=false;
@@ -430,9 +496,15 @@ retryArchive:
     {
       if (!fi.Find_FollowLink(us2fs(arcPath)) || fi.IsDir())
       {
+#ifdef NSFWZIP_PLANNER
+        jobs.OpenFailed(planErrors);
+        totalPackProcessed+=arcSizes[i];
+        continue;
+#else
         const HRESULT errorCode = GetLastError_noZero_HRESULT();
         SetErrorMessage("Cannot find archive file", us2fs(arcPath), errorCode, errorMessage);
         return errorCode;
+#endif
       }
     }
 
@@ -512,6 +584,9 @@ retryArchive:
 
     if (result != S_OK)
     {
+#ifdef NSFWZIP_PLANNER
+      jobs.OpenFailed(planErrors);
+#endif
       thereAreNotOpenArcs = true;
       if (!options.StdInMode)
         totalPackProcessed += fi.Size;
@@ -573,7 +648,13 @@ retryArchive:
           int index = Find_FileName_InSortedVector(arcPathsFull, arcLink.VolumePaths[v]);
           if (index >= 0)
           {
-            if ((unsigned)index > i)
+            if (
+#ifdef NSFWZIP_PLANNER
+                (unsigned)index != i
+#else
+                (unsigned)index > i
+#endif
+                )
             {
               skipArcs[(unsigned)index] = true;
               correctionSize -= arcSizes[(unsigned)index];
@@ -623,10 +704,24 @@ retryArchive:
         #endif
 
 #ifdef NSFWZIP_PLANNER
+    jobs.Volumes(arcLink);
+    ecs->Volumes=&arcLink.VolumePaths;
+    CArchiveLink inner;
+    UString detail;
+    const HRESULT expanded=jobs.Expand(arcLink,inner,op,openCallback,faeCallback,ecs,detail);
+    if (expanded!=S_OK) {
+      if (expanded==E_ABORT || expanded==E_OUTOFMEMORY) return expanded;
+      planErrors+=arcPath;
+      planErrors.Add_LF();
+      planErrors+=detail.IsEmpty()?NError::MyFormatMessage(expanded):detail;
+      planErrors.Add_LF();
+      totalPackProcessed+=fi.Size+arcLink.VolumesSize;
+      continue;
+    }
+    const CArchiveLink &payload=inner.Arcs.IsEmpty()?arcLink:inner;
     if (options.PlanMode != NPlan::Ordinary)
     {
-      UString detail;
-      const HRESULT planned = NPlan::ExtractPlanned(arcLink, arcPathsFull[i], arcPathsFull, options,
+      const HRESULT planned = NPlan::ExtractPlanned(payload, arcPathsFull[i], arcPathsFull, options,
           fi.Size + arcLink.VolumesSize, faeCallback, ecs, detail);
       if (planned == HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION) && NDesk::zip && desktop->PasswordWasAsked)
       {
@@ -642,10 +737,11 @@ retryArchive:
         totalPackProcessed+=fi.Size+arcLink.VolumesSize;
         continue;
       }
-      if (planned == E_ABORT || planned == E_OUTOFMEMORY || planned == HRESULT_FROM_WIN32(ERROR_DISK_FULL))
+      if (planned == E_ABORT || planned == E_OUTOFMEMORY)
         return planned;
       if (planned != S_OK)
       {
+        complete=false;
         if (!planErrors.IsEmpty())
           planErrors.Add_LF();
         if (multi)
@@ -661,7 +757,11 @@ retryArchive:
     {
       const HRESULT ordinaryResult=DecompressArchive(
           codecs,
+#ifdef NSFWZIP_PLANNER
+          payload,
+#else
           arcLink,
+#endif
           fi.Size + arcLink.VolumesSize,
           wildcardCensor,
           options,
@@ -678,9 +778,34 @@ retryArchive:
         totalPackProcessed+=fi.Size+arcLink.VolumesSize;
         continue;
       }
-#endif
+      if (!ecs->MultipleOutputs && !ecs->SingleFolder.IsEmpty()) options.ActualFolder=ecs->SingleFolder;
+      if (ordinaryResult==E_ABORT || ordinaryResult==E_OUTOFMEMORY) return ordinaryResult;
+      if (ordinaryResult!=S_OK) {
+        complete=false;
+        planErrors+=arcPath; planErrors.Add_LF();
+        planErrors+=errorMessage.IsEmpty()?NError::MyFormatMessage(ordinaryResult):errorMessage;
+        errorMessage.Empty();planErrors.Add_LF();
+      }
+      if (options.DeleteSource) {
+        if (!wildcardCensor.AreAllAllowed() || options.StdInMode || options.StdOutMode || options.TestMode ||
+            options.ExcludeDirItems || options.ExcludeFileItems || !ecs->CompletedItems.Size()) complete=false;
+        for (size_t k=0;k<ecs->CompletedItems.Size();++k)
+          if (!ecs->CompletedItems[k]) { complete=false; break; }
+      }
+#else
       RINOK(ordinaryResult)
+#endif
     }
+#ifdef NSFWZIP_PLANNER
+    if (options.DeleteSource) {
+      if (!inner.Arcs.IsEmpty() && inner.Close()!=S_OK) complete=false;
+      inner.Release();
+      if (arcLink.Close()!=S_OK) complete=false;
+      arcLink.Release();
+      RINOK(faeCallback->SetCompleted(&totalPackProcessed))
+    }
+    jobs.Finish(complete && !ecs->Incomplete && desktop->IssueCount==issues,planErrors);
+#endif
 
     if (!options.StdInMode)
       packProcessed = fi.Size + arcLink.VolumesSize;
@@ -702,9 +827,14 @@ retryArchive:
   st.NumAltStreams = ecs->NumAltStreams;
   st.UnpackSize = ecs->UnpackSize;
   st.AltStreams_UnpackSize = ecs->AltStreams_UnpackSize;
+#ifdef NSFWZIP_PLANNER
+  st.NumArchives = tasks;
+#else
   st.NumArchives = arcPaths.Size();
+#endif
   st.PackSize = ecs->LocalProgressSpec->InSize;
 #ifdef NSFWZIP_PLANNER
+  jobs.Report(planErrors);
   if (!planErrors.IsEmpty())
   {
     errorMessage = planErrors;

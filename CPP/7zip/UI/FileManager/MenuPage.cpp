@@ -21,6 +21,7 @@
 #include "HelpUtils.h"
 #include "LangUtils.h"
 #include "MenuPage.h"
+#include "Desktop.h"
 #include "MenuPageRes.h"
 
 
@@ -31,46 +32,95 @@ using namespace NContextMenuFlags;
 static const UInt32 kLangIDs[] =
 {
   IDX_SYSTEM_INTEGRATE_TO_MENU,
-  IDX_SYSTEM_CASCADED_MENU,
   IDX_SYSTEM_ICON_IN_MENU,
   IDX_EXTRACT_ELIM_DUP,
   IDT_SYSTEM_ZONE,
-  IDT_SYSTEM_CONTEXT_MENU_ITEMS
 };
 #endif
 
 #define kMenuTopic "fm/options.htm#sevenZip"
 
-struct CContextMenuItem
+void CMenuPage::LoadLevel()
 {
-  unsigned ControlID;
-  UInt32 Flag;
-};
+  _initMode=true;
+  CheckButton(6350,_level==0);
+  CheckButton(6351,_level==1);
+  ListView_DeleteAllItems((HWND)_listView);
+  const bool zh=g_LangID.IsEqualTo_Ascii_NoCase("zh-cn");
+  for (unsigned i=0;i<NLayout::Count-_level;i++) {
+    UString label=NLayout::Label(i,zh,UString(zh?L"作品\\":L"Archive\\"));
+    _listView.InsertItem(i,label);
+    _listView.SetCheckState(i,_layout.levels[_level].Has(i));
+  }
+  _listView.SetColumnWidthAuto(0);
+  _initMode=false;
+  Preview();
+}
 
-static const CContextMenuItem kMenuItems[] =
+void CMenuPage::Preview(int select)
 {
-  { IDS_CONTEXT_OPEN, kOpen },
-  { IDS_CONTEXT_OPEN, kOpenAs },
-  { IDS_CONTEXT_EXTRACT, kExtract },
-  { IDS_CONTEXT_EXTRACT_HERE, kExtractHere },
-  { IDS_CONTEXT_EXTRACT_TO, kExtractTo },
+  HWND box=GetItem(6353);
+  SendMessageW(box,LB_RESETCONTENT,0,0);
+  const bool zh=g_LangID.IsEqualTo_Ascii_NoCase("zh-cn");
+  const auto &v=_layout.levels[_level];
+  int count=0;
+  bool separator=false;
+  for (unsigned i=0;i<v.size;i++) {
+    unsigned key=v.order[i];
+    if (key==NLayout::Sep) {
+      if (!count || separator) continue;
+      bool more=false;
+      for (unsigned j=i+1;j<v.size;j++)
+        if (v.Has(v.order[j]) && (v.order[j]!=NLayout::Root || _layout.levels[1].enabled)) { more=true; break; }
+      if (!more) continue;
+    } else if (!v.Has(key)) continue;
+    if (key==NLayout::Root && !_layout.levels[1].enabled) continue;
+    separator=key==NLayout::Sep;
+    UString s=NLayout::Label(key,zh,UString(zh?L"作品\\":L"Archive\\"));
+    SendMessageW(box,LB_ADDSTRING,0,(LPARAM)s.Ptr());
+    SendMessageW(box,LB_SETITEMDATA,(WPARAM)count++,i);
+  }
+  if (count>0) SendMessageW(box,LB_SETCURSEL,(WPARAM)(select<count?select:count-1),0);
+}
 
-  { IDS_CONTEXT_TEST, kTest },
-
-  { IDS_CONTEXT_COMPRESS, kCompress },
-  { IDS_CONTEXT_COMPRESS_TO, kCompressTo7z },
-  { IDS_CONTEXT_COMPRESS_TO, kCompressToZip },
-
-  #ifndef UNDER_CE
-  { IDS_CONTEXT_COMPRESS_EMAIL, kCompressEmail },
-  { IDS_CONTEXT_COMPRESS_TO_EMAIL, kCompressTo7zEmail },
-  { IDS_CONTEXT_COMPRESS_TO_EMAIL, kCompressToZipEmail },
-  #endif
-
-  { IDS_PROP_CHECKSUM, kCRC },
-  { IDS_PROP_CHECKSUM, kCRC_Cascaded },
-};
-
+bool CMenuPage::EditLevel(unsigned id)
+{
+  if (id==6350 || id==6351) { _level=id-6350; LoadLevel(); return true; }
+  auto &v=_layout.levels[_level];
+  HWND box=GetItem(6353);
+  int sel=(int)SendMessageW(box,LB_GETCURSEL,0,0);
+  const int n=(int)SendMessageW(box,LB_GETCOUNT,0,0);
+  unsigned ix=sel<0?v.size:(unsigned)SendMessageW(box,LB_GETITEMDATA,(WPARAM)sel,0);
+  if (id==6354 || id==6355) {
+    v.enabled=id==6354?(1u<<(NLayout::Count-_level))-1:0;
+    LoadLevel();
+  }
+  else if (id==6358) {
+    if (v.size>=NLayout::Limit || sel<0 || sel+1>=n || v.order[ix]==NLayout::Sep ||
+        v.order[SendMessageW(box,LB_GETITEMDATA,(WPARAM)(sel+1),0)]==NLayout::Sep) return true;
+    ++ix;
+    for (unsigned j=v.size;j>ix;j--) v.order[j]=v.order[j-1];
+    v.order[ix]=NLayout::Sep;
+    ++v.size;
+    Preview(sel+1);
+  }
+  else if (id==6359) {
+    if (ix>=v.size || v.order[ix]!=NLayout::Sep) return true;
+    for (unsigned j=ix+1;j<v.size;j++) v.order[j-1]=v.order[j];
+    --v.size;
+    Preview(sel);
+  }
+  else {
+    int next=sel+(id==6356?-1:1);
+    if (sel<0 || next<0 || next>=n) return true;
+    unsigned other=(unsigned)SendMessageW(box,LB_GETITEMDATA,(WPARAM)next,0);
+    Byte tmp=v.order[ix]; v.order[ix]=v.order[other]; v.order[other]=tmp;
+    Preview(next);
+  }
+  _flags_Changed=true;
+  Changed();
+  return true;
+}
 
 #if !defined(_WIN64)
 extern bool g_Is_Wow64;
@@ -187,7 +237,6 @@ bool CMenuPage::OnInit()
   CContextMenuInfo ci;
   ci.Load();
 
-  CheckButton(IDX_SYSTEM_CASCADED_MENU, ci.Cascaded.Val);
   CheckButton(IDX_SYSTEM_ICON_IN_MENU, ci.MenuIcons.Val);
   CheckButton(IDX_EXTRACT_ELIM_DUP, ci.ElimDup.Val);
 
@@ -235,53 +284,11 @@ bool CMenuPage::OnInit()
 
   _listView.InsertColumn(0, L"", 200);
 
-  for (unsigned i = 0; i < Z7_ARRAY_SIZE(kMenuItems); i++)
-  {
-    const CContextMenuItem &menuItem = kMenuItems[i];
-
-    UString s = LangString(menuItem.ControlID);
-    if (menuItem.Flag == kCRC)
-      s = "CRC SHA";
-    else if (menuItem.Flag == kCRC_Cascaded)
-      s = "NSFW-Zip > CRC SHA";
-    if (menuItem.Flag == kOpenAs
-        || menuItem.Flag == kCRC
-        || menuItem.Flag == kCRC_Cascaded)
-      s += " >";
-
-    switch (menuItem.ControlID)
-    {
-      case IDS_CONTEXT_EXTRACT_TO:
-      {
-        s = MyFormatNew(s, LangString(IDS_CONTEXT_FOLDER));
-        break;
-      }
-      case IDS_CONTEXT_COMPRESS_TO:
-      case IDS_CONTEXT_COMPRESS_TO_EMAIL:
-      {
-        UString s2 = LangString(IDS_CONTEXT_ARCHIVE);
-        switch (menuItem.Flag)
-        {
-          case kCompressTo7z:
-          case kCompressTo7zEmail:
-            s2 += (".7z");
-            break;
-          case kCompressToZip:
-          case kCompressToZipEmail:
-            s2 += (".zip");
-            break;
-        }
-        s = MyFormatNew(s, s2);
-        break;
-      }
-    }
-
-    const int itemIndex = _listView.InsertItem(i, s);
-    _listView.SetCheckState((unsigned)itemIndex, ((ci.Flags & menuItem.Flag) != 0));
-  }
-
-  _listView.SetColumnWidthAuto(0);
-  _initMode = false;
+  _layout.Load(ci.Flags,ci.Cascaded.Val);
+  const wchar_t *cn[]={L"一级菜单",L"二级菜单",L"菜单预览",L"",L"全选",L"全不选",L"上移",L"下移",L"添加分隔线",L"删除分隔线"};
+  if (g_LangID.IsEqualTo_Ascii_NoCase("zh-cn"))
+    for (unsigned i=0;i<10;i++) if (i!=3) SetItemText(6350+i,cn[i]);
+  LoadLevel();
 
   return CPropertyPage::OnInit();
 }
@@ -319,15 +326,13 @@ LONG CMenuPage::OnApply()
 
   #endif
 
-  if (_cascaded_Changed
-      || _menuIcons_Changed
+  if (_menuIcons_Changed
       || _elimDup_Changed
       || _writeZone_Changed
       || _flags_Changed)
   {
     CContextMenuInfo ci;
-    ci.Cascaded.Val = IsButtonCheckedBool(IDX_SYSTEM_CASCADED_MENU);
-    ci.Cascaded.Def = _cascaded_Changed;
+    ci.Cascaded.Def = false;
 
     ci.MenuIcons.Val = IsButtonCheckedBool(IDX_SYSTEM_ICON_IN_MENU);
     ci.MenuIcons.Def = _menuIcons_Changed;
@@ -342,13 +347,11 @@ LONG CMenuPage::OnApply()
       ci.WriteZone = (UInt32)(Int32)zoneIndex;
     }
 
-    ci.Flags = 0;
-    
-    for (unsigned i = 0; i < Z7_ARRAY_SIZE(kMenuItems); i++)
-      if (_listView.GetCheckState(i))
-        ci.Flags |= kMenuItems[i].Flag;
-    
-    ci.Flags_Def = _flags_Changed;
+    if (_flags_Changed && !_layout.Save()) {
+      MessageBoxW(*this,NDesk::Tr(L"菜单设置保存失败",L"Cannot save menu settings"),L"NSFW-Zip",MB_ICONERROR);
+      return PSNRET_INVALID_NOCHANGEPAGE;
+    }
+    ci.Flags_Def=false;
     ci.Save();
 
     Clear_MenuChanged();
@@ -366,6 +369,7 @@ void CMenuPage::OnNotifyHelp()
 
 bool CMenuPage::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
 {
+  if (buttonID==6350 || buttonID==6351 || (buttonID>=6354 && buttonID<=6359)) return EditLevel(buttonID);
   switch (buttonID)
   {
     #ifndef UNDER_CE
@@ -382,7 +386,6 @@ bool CMenuPage::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
     }
     #endif
 
-    case IDX_SYSTEM_CASCADED_MENU: _cascaded_Changed = true; break;
     case IDX_SYSTEM_ICON_IN_MENU: _menuIcons_Changed = true; break;
     case IDX_EXTRACT_ELIM_DUP: _elimDup_Changed = true; break;
     // case IDX_EXTRACT_WRITE_ZONE: _writeZone_Changed = true; break;
@@ -432,6 +435,9 @@ bool CMenuPage::OnItemChanged(const NMLISTVIEW *info)
     UINT newState = info->uNewState & LVIS_STATEIMAGEMASK;
     if (oldState != newState)
     {
+      if (info->iItem<0 || (unsigned)info->iItem>=NLayout::Count-_level) return true;
+      _layout.levels[_level].Set((unsigned)info->iItem,newState==INDEXTOSTATEIMAGEMASK(2));
+      Preview();
       _flags_Changed = true;
       Changed();
     }

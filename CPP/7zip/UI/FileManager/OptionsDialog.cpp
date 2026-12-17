@@ -104,6 +104,7 @@ void OptionsDialog(HWND hwndOwner, HINSTANCE /* hInstance */)
     LangString_OnlyFromLangFile(page.ID, page.Title);
     #endif
     page.Page = pagePointers[i];
+    if (page.ID==IDD_MENU) page.Title=NDesk::Tr(L"右键菜单",L"Context Menu");
     if (page.ID==IDD_DESKTOP) page.Title=NDesk::Tr(L"编码",L"Encoding");
     if (page.ID==IDD_PASSWORD_OPTIONS) page.Title=NDesk::Tr(L"密码",L"Passwords");
   }

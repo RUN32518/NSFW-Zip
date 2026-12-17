@@ -101,6 +101,7 @@ public:
   };
 
 public:
+  HRESULT BuildLevel(HMENU,UINT,UINT,UINT,UINT,UInt32,UInt32);
   void Init_For_7zFM()
   {
     // _isMenuForFM = true;
@@ -115,6 +116,7 @@ public:
   struct CCommandMapItem
   {
     enum_CommandInternalID CommandInternalID;
+    int ExtractAction = -1;
     UString Verb;
     UString UserString;
     // UString HelpString;

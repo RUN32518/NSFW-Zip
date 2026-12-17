@@ -56,6 +56,7 @@ BEGIN
 
 //  CONTROL   "Restore alternate data streams", IDX_EXTRACT_ALT_STREAMS, MY_CHECKBOX,
 //            g2x, m + 104, g2xs, 10
+  CONTROL "Delete source after successful extraction",6366,MY_CHECKBOX,m,m+167,g1xs+14,11
   CONTROL   "Restore file security", IDX_EXTRACT_NT_SECUR, MY_CHECKBOX,
             g2x, m + 167, g2xs, 10
   LTEXT "Filename encoding",IDT_FILE_CP,g2x,m+101,g2xs,10

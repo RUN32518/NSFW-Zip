@@ -158,9 +158,28 @@ static int Main2()
     NDesk::fileCP=(UInt32)_wtoi(commandStrings[1].Ptr(5));
     commandStrings.Delete(1);
   }
-  const NPlan::Mode plan = NPlan::Parse(commandStrings[0]);
+  NPlan::Mode plan = NPlan::Parse(commandStrings[0]);
+  int action=-1;
+  bool deleteSource=false;
+  const bool here=commandStrings[0]==L"--here";
+  const bool named=commandStrings[0]==L"--to";
+  if (commandStrings.Size()>1 && commandStrings[0]==L"x" && commandStrings[1].IsPrefixedBy("-nzs"))
+  {
+    // Private Explorer transport. Only accept the file-map form from CompressCall.
+    if (!commandStrings.Back().IsPrefixedBy("-ai#7zMap")) return NExitCode::kUserError;
+    for (int n=0;n<16;n++) {
+      UString sw(L"-nzs"); sw.Add_UInt32((unsigned)n);
+      if (sw==commandStrings[1]) action=n;
+    }
+    if (action<0) return NExitCode::kUserError;
+    commandStrings.Delete(1);
+    deleteSource=action>=8;
+    action%=8;
+    if (action>=3) plan=(NPlan::Mode)(action-2);
+  }
+  UStringVector explicitPaths;
   bool beside = true;
-  if (plan != NPlan::Ordinary)
+  if (action<0 && (plan != NPlan::Ordinary || here || named))
   {
     UStringVector args;
     args.Add(L"x");
@@ -170,7 +189,9 @@ static int Main2()
     for (unsigned i = 1; i < commandStrings.Size(); ++i)
     {
       const UString &a = commandStrings[i];
-      if (a == L"--output")
+      if (a == L"--delete" && !deleteSource)
+        deleteSource=true;
+      else if (a == L"--output")
       {
         if (!beside || ++i == commandStrings.Size() || commandStrings[i].IsEmpty())
           return NExitCode::kUserError;
@@ -181,7 +202,18 @@ static int Main2()
       {
         if (a.IsEmpty() || a.IsPrefixedBy("--") || a.Find(L'*') >= 0 || a.Find(L'?') >= 0)
           return NExitCode::kUserError;
-        args.Add(UString(L"-ai!") + a);
+        FString full;
+        if (!NFile::NDir::MyGetFullPathName(us2fs(a),full)) return NExitCode::kUserError;
+        // Preserve missing inputs for per-task diagnostics. The wildcard scanner
+        // would silently omit them or expand a directory into unrelated files.
+        unsigned left=0,right=explicitPaths.Size();
+        while (left<right) {
+          unsigned mid=left+(right-left)/2;
+          if (CompareFileNames(explicitPaths[mid],full)<0) left=mid+1;
+          else right=mid;
+        }
+        if (left==explicitPaths.Size() || CompareFileNames(explicitPaths[left],full)!=0)
+          explicitPaths.Insert(left,fs2us(full));
         haveInput = true;
       }
     }
@@ -305,7 +337,10 @@ static int Main2()
 
     CExtractOptions eo;
     eo.PlanMode = plan;
-    eo.BesideSource = plan != NPlan::Ordinary && beside;
+    eo.BesideSource = action>=0 ? (action!=0 && options.ExtractOptions.OutputDir.IsEmpty()) :
+        ((plan!=NPlan::Ordinary || here || named) && beside);
+    eo.NamedFolder=named || action==2;
+    eo.DeleteSource=deleteSource;
     (CExtractOptionsBase &)eo = options.ExtractOptions;
     eo.StdInMode = options.StdInMode;
     eo.StdOutMode = options.StdOutMode;
@@ -331,7 +366,11 @@ static int Main2()
     }
     #endif
 
-    {
+    if (!explicitPaths.IsEmpty()) {
+      ArchivePathsSorted=explicitPaths;
+      ArchivePathsFullSorted=explicitPaths;
+    }
+    else {
       CDirItemsStat st;
       HRESULT hresultMain = EnumerateDirItemsAndSort(
           options.arcCensor,

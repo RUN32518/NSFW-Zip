@@ -1,6 +1,7 @@
 // SettingsPage.cpp
 
 #include "StdAfx.h"
+#include "Desktop.h"
 
 #include <CommCtrl.h>
 
@@ -131,6 +132,12 @@ bool CSettingsPage::OnInit()
   st.Load();
 
   CheckButton(IDX_SETTINGS_SHOW_DOTS, st.ShowDots);
+  CheckButton(6360,NDesk::Read(L"OpenOutput")!=0);
+  SetItemText(6360,NDesk::Tr(L"解压成功后自动打开目标文件夹",L"Open the output folder after successful extraction"));
+  SetItemText(6361,NDesk::Tr(L"请求删除源文件时的处理方式",L"When source deletion is requested"));
+  SendMessageW(GetItem(6362),CB_ADDSTRING,0,(LPARAM)NDesk::Tr(L"移至回收站",L"Move to Recycle Bin"));
+  SendMessageW(GetItem(6362),CB_ADDSTRING,0,(LPARAM)NDesk::Tr(L"永久删除",L"Delete permanently"));
+  SendMessageW(GetItem(6362),CB_SETCURSEL,NDesk::Read(L"PermanentDelete")==1,0);
   CheckButton(IDX_SETTINGS_CLEAN_METADATA, ReadCleanMetadata());
   if (g_LangID.IsEqualTo_Ascii_NoCase("zh-cn"))
     SetItemText(IDX_SETTINGS_CLEAN_METADATA,
@@ -289,7 +296,10 @@ LONG CSettingsPage::OnApply()
     st.ShowSystemMenu = IsButtonCheckedBool(IDX_SETTINGS_SHOW_SYSTEM_MENU);
 
     st.Save();
-      SaveCleanMetadata(IsButtonCheckedBool(IDX_SETTINGS_CLEAN_METADATA));
+    if (!NDesk::Save(L"OpenOutput",IsButtonCheckedBool(6360)) ||
+        !NDesk::Save(L"PermanentDelete",SendMessageW(GetItem(6362),CB_GETCURSEL,0,0)==1))
+      return PSNRET_INVALID_NOCHANGEPAGE;
+    SaveCleanMetadata(IsButtonCheckedBool(IDX_SETTINGS_CLEAN_METADATA));
     _wasChanged = false;
   }
 
@@ -395,6 +405,7 @@ void CSettingsPage::OnNotifyHelp()
 
 bool CSettingsPage::OnCommand(unsigned code, unsigned itemID, LPARAM param)
 {
+  if (LOWORD(itemID)==6362 && code==CBN_SELCHANGE) { _wasChanged=true; Changed(); return true; }
   if (!_initMode)
   {
     if (code == EN_CHANGE && itemID == IDE_SETTINGS_MEM_SPIN_EDIT)
@@ -430,6 +441,7 @@ bool CSettingsPage::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
       break;
     */
     case IDX_SETTINGS_SHOW_DOTS:
+    case 6360:
     case IDX_SETTINGS_CLEAN_METADATA:
     case IDX_SETTINGS_SHOW_SYSTEM_MENU:
     case IDX_SETTINGS_SHOW_REAL_FILE_ICONS:

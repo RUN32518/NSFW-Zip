@@ -1,0 +1,89 @@
+#pragma once
+#include "../../../../C/NsfwZip.h"
+#include "ContextMenuFlags.h"
+
+// Stable layout IDs, independent of Shell command offsets and translated text.
+namespace NLayout {
+enum { Open=16, OpenAs, Test, Add, Email, Seven, SevenEmail, Zip, ZipEmail,
+       Hash, Root, Count, Sep=254, Limit=80 };
+inline UInt32 OldFlag(unsigned id) {
+  const unsigned bits[]={0,1,2,0,0,0,0,0,0,0,0,0,0,0,0,0,5,6,4,8,10,9,11,12,13,31};
+  return id>=Root || (id>=3 && id<16) ? 0 : (UInt32)1<<bits[id];
+}
+struct Level {
+  UInt32 enabled;
+  unsigned size;
+  Byte order[Limit];
+  bool Has(unsigned id) const { return id<Count && (enabled & ((UInt32)1<<id))!=0; }
+  void Set(unsigned id,bool on) {
+    if (on) enabled|=(UInt32)1<<id;
+    else enabled&=~((UInt32)1<<id);
+  }
+  bool Valid(unsigned level) const {
+    if (size>Limit) return false;
+    UInt32 seen=0;
+    for (unsigned i=0;i<size;i++) {
+      unsigned id=order[i];
+      if (id==Sep) continue;
+      if (id>=Count || (seen & (1u<<id))) return false;
+      seen|=1u<<id;
+    }
+    return seen==((1u<<(Count-level))-1) && !(enabled & ~seen);
+  }
+  UInt32 Flags() const {
+    UInt32 f=0;
+    for (unsigned i=0;i<Hash+1;i++) if (Has(i)) f|=OldFlag(i);
+    return f;
+  }
+};
+struct Layout {
+  Level levels[2];
+  void Load(UInt32 old,bool cascade) {
+    HKEY h;
+    DWORD type=0,n=sizeof(*this);
+    if (!RegOpenKeyExW(HKEY_CURRENT_USER,L"" NSFWZIP_REGISTRY,0,KEY_QUERY_VALUE,&h)) {
+      LONG err=RegQueryValueExW(h,L"MenuLayout1",NULL,&type,(BYTE*)this,&n);
+      RegCloseKey(h);
+      if (!err && type==REG_BINARY && n==sizeof(*this) && levels[0].Valid(0) && levels[1].Valid(1)) return;
+    }
+    const Byte defaults[]={Root,Open,OpenAs,0,8,1,9,2,10,Sep,3,11,4,12,5,13,6,14,7,15,Sep,
+                           Test,Add,Email,Seven,SevenEmail,Zip,ZipEmail,Hash};
+    for (unsigned l=0;l<2;l++) {
+      Level &v=levels[l];
+      v=Level();
+      for (unsigned i=l;i<sizeof(defaults);i++) {
+        const Byte id=defaults[i];
+        v.order[v.size++]=id;
+        if (id==Sep) continue;
+        bool on=(id==Root || (id>=3 && id<=7)) ? (id==Root || l==1) :
+            ((old & OldFlag(id)) && (cascade?1u:0u)==l);
+        if (id==Hash) {
+          const bool sub=cascade && (old & NContextMenuFlags::kCRC_Cascaded)!=0;
+          on=(l==(sub?1u:0u)) && (old & (NContextMenuFlags::kCRC|NContextMenuFlags::kCRC_Cascaded))!=0;
+        }
+        v.Set(id,on);
+      }
+    }
+  }
+  bool Save() const {
+    HKEY h;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER,L"" NSFWZIP_REGISTRY,0,NULL,0,KEY_SET_VALUE,NULL,&h,NULL)) return false;
+    LONG err=RegSetValueExW(h,L"MenuLayout1",0,REG_BINARY,(const BYTE*)this,sizeof(*this));
+    RegCloseKey(h);
+    return err==0;
+  }
+};
+inline UString Label(unsigned id,bool zh,const UString &target) {
+  const wchar_t *const cn[]={L"解压文件",L"解压到当前位置",L"解压到 ",L"智能解压",L"重命名解压",L"重命名解压(消除)",L"重命名解压(合并)",L"重命名解压(全部)",
+    L"打开压缩包",L"打开压缩包 ▶",L"测试压缩包",L"添加到压缩包...",L"压缩并邮寄...",L"添加到 .7z",L"压缩为 .7z 并邮寄",L"添加到 .zip",L"压缩为 .zip 并邮寄",L"CRC SHA ▶",L"NSFW-Zip ▶"};
+  const wchar_t *const en[]={L"Extract files",L"Extract Here",L"Extract to ",L"Smart Extract",L"Extract and Rename",L"Extract and Rename (Collapse)",L"Extract and Rename (Flatten)",L"Extract and Rename (All Folders)",
+    L"Open archive",L"Open archive ▶",L"Test archive",L"Add to archive...",L"Compress and email...",L"Add to .7z",L"Email as .7z",L"Add to .zip",L"Email as .zip",L"CRC SHA ▶",L"NSFW-Zip ▶"};
+  if (id==Sep) return UString(L"────────────────");
+  const unsigned k=id>=8?id-8:id;
+  UString s((zh?cn:en)[k]);
+  if (k==2) { s+=L"\""; s+=target; s+=L"\""; }
+  if (id>=8 && id<16) s+=zh?L"并删除":L" and Delete";
+  if (k==0) s+=L"...";
+  return s;
+}
+}

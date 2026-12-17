@@ -30,6 +30,7 @@
 
 #include "ContextMenu.h"
 #include "ContextMenuFlags.h"
+#include "MenuLayout.h"  // User-defined menu order
 #include "MyMessages.h"
 
 #include "resource.h"
@@ -583,14 +584,99 @@ static HRESULT RETURN_WIN32_LastError_AS_HRESULT()
 */
     
 
-Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU hMenu, UINT indexMenu,
-      UINT commandIDFirst, UINT commandIDLast, UINT flags)
+static unsigned LayoutId(const CZipContextMenu::CCommandMapItem &item)
+{
+  if (item.ExtractAction >= 0) return (unsigned)item.ExtractAction;
+  if (item.CtxCommandType == CtxCommandType_OpenRoot) return NLayout::OpenAs;
+  if (item.CtxCommandType == CtxCommandType_CrcRoot) return NLayout::Hash;
+  if (item.CommandInternalID == CZipContextMenu::kOpen) return NLayout::Open;
+  return (unsigned)item.CommandInternalID - CZipContextMenu::kTest + NLayout::Test;
+}
+
+Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU menu, UINT pos, UINT first, UINT last, UINT flags)
+{
+  COM_TRY_BEGIN
+  _commandMap.Clear();
+  if (first>last) return E_INVALIDARG;
+  CContextMenuInfo settings;
+  settings.Load();
+  NLayout::Layout layout;
+  layout.Load(settings.Flags,settings.Cascaded.Val);
+  const bool root=layout.levels[0].Has(NLayout::Root);
+  if (!menu)
+    return BuildLevel(NULL,0,first,last,flags,layout.levels[1].Flags(),layout.levels[1].enabled);
+
+  CMenu nested;
+  if (!nested.CreatePopup()) return E_FAIL;
+  CMenuDestroyer cleanup(nested);
+  for (int l=root?1:0;l>=0;l--)
+  {
+    const NLayout::Level &level=layout.levels[l];
+    CMenu available;
+    if (!available.CreatePopup()) return E_FAIL;
+    CMenuDestroyer release(available);
+    const UINT offset=_commandMap.Size();
+    if (offset>last-first) break;
+    const HRESULT hr=BuildLevel(available,0,first+offset,last,flags,level.Flags(),level.enabled);
+    if (FAILED(hr)) return hr;
+    const unsigned end=_commandMap.Size();
+    if (end>last-first+1) { _commandMap.Clear(); return 0; }
+    HMENU target=l?(HMENU)nested:menu;
+    UINT index=l?0:pos;
+    bool any=false,sep=false;
+    for (unsigned i=0;i<level.size;i++)
+    {
+      const unsigned key=level.order[i];
+      if (key==NLayout::Sep) { sep=any; continue; }
+      if (!level.Has(key)) continue;
+      MENUITEMINFOW mi={};
+      mi.cbSize=sizeof(mi);
+      wchar_t label[1024];
+      int at=-1;
+      if (key==NLayout::Root)
+      {
+        if (GetMenuItemCount(nested)<=0 || _commandMap.Size()>last-first) continue;
+        AddMapItem_ForSubMenu(kMainVerb);
+        _commandMap.Back().IsPopup=true;
+        mi.fMask=MIIM_ID|MIIM_SUBMENU|MIIM_STRING|MIIM_CHECKMARKS;
+        mi.wID=first+_commandMap.Size()-1;
+        mi.hSubMenu=nested;
+        mi.hbmpUnchecked=settings.MenuIcons.Val?_bitmap:NULL;
+        lstrcpyW(label,L"NSFW-Zip");
+        mi.dwTypeData=label;
+      }
+      else
+      {
+        for (int j=0;j<GetMenuItemCount(available);j++) {
+          mi.fMask=MIIM_ID|MIIM_SUBMENU|MIIM_STRING|MIIM_CHECKMARKS|MIIM_FTYPE|MIIM_BITMAP|MIIM_STATE;
+          mi.dwTypeData=label;
+          mi.cch=1024;
+          if (!GetMenuItemInfoW(available,(UINT)j,TRUE,&mi) || (mi.fType&MFT_SEPARATOR)) continue;
+          const unsigned idx=mi.wID-first;
+          if (idx>=offset && idx<end && LayoutId(_commandMap[idx])==key) {at=j;break;}
+        }
+        if (at<0) continue;
+      }
+      if (sep) InsertMenuW(target,index++,MF_BYPOSITION|MF_SEPARATOR,0,NULL);
+      if (!InsertMenuItemW(target,index++,TRUE,&mi)) return RETURN_WIN32_LastError_AS_HRESULT();
+      if (at>=0) RemoveMenu(available,(UINT)at,MF_BYPOSITION);
+      else cleanup.Disable();
+      sep=false;
+      any=true;
+    }
+  }
+  return (HRESULT)_commandMap.Size();
+  COM_TRY_END
+}
+
+HRESULT CZipContextMenu::BuildLevel(HMENU hMenu, UINT indexMenu,
+      UINT commandIDFirst, UINT commandIDLast, UINT flags, UInt32 contextMenuFlags, UInt32 actions)
 {
   ODS("+ QueryContextMenu()")
   COM_TRY_BEGIN
   try {
 
-  _commandMap.Clear();
+  const unsigned initialCount=_commandMap.Size();
 
   ODS_SPRF_s(sprintf(s, "QueryContextMenu: index=%u first=%u last=%u flags=%x _files=%u",
       indexMenu, commandIDFirst, commandIDLast, flags, _fileNames.Size()))
@@ -634,6 +720,7 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU hMenu, UINT indexMenu,
   ci.Load();
   ODS("### 44")
 
+  ci.Cascaded.Val=false;
   _elimDup = ci.ElimDup;
   _writeZone = ci.WriteZone;
 
@@ -675,7 +762,7 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU hMenu, UINT indexMenu,
     popupMenu.InsertItem(subIndex++, true, mi);
   }
 
-  const UInt32 contextMenuFlags = ci.Flags;
+
 
   NFind::CFileInfo fi0;
   FString folderPrefix;
@@ -837,34 +924,22 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU hMenu, UINT indexMenu,
           specFolder = GetSubFolderNameForExtract(fs2us(fi0.Name));
         specFolder.Add_PathSepar();
 
-        if ((contextMenuFlags & NContextMenuFlags::kExtract) != 0)
+        for (unsigned n=0;n<16 && currentCommandID<=commandIDLast;n++)
         {
-          // Extract
+          if (!(actions & (1u<<n))) continue;
+          const unsigned kind=n%8;
           CCommandMapItem cmi;
-          cmi.Folder = baseFolder + specFolder;
-          AddCommand(kExtract, mainString, cmi);
-          MyInsertMenu(popupMenu, subIndex++, currentCommandID++, mainString, bitmap);
-        }
-
-        if ((contextMenuFlags & NContextMenuFlags::kExtractHere) != 0)
-        {
-          // Extract Here
-          CCommandMapItem cmi;
-          cmi.Folder = baseFolder;
-          AddCommand(kExtractHere, mainString, cmi);
-          MyInsertMenu(popupMenu, subIndex++, currentCommandID++, mainString, bitmap);
-        }
-
-        if ((contextMenuFlags & NContextMenuFlags::kExtractTo) != 0)
-        {
-          // Extract To
-          CCommandMapItem cmi;
-          UString s;
-          cmi.Folder = baseFolder + specFolder;
-          AddCommand(kExtractTo, s, cmi);
-          MyFormatNew_ReducedName(s, specFolder);
-          Set_UserString_in_LastCommand(s);
-          MyInsertMenu(popupMenu, subIndex++, currentCommandID++, s, bitmap);
+          cmi.CommandInternalID = kind==0?kExtract:(kind==2?kExtractTo:kExtractHere);
+          cmi.ExtractAction=(int)n;
+          if (kind==0) cmi.Folder=baseFolder+specFolder;
+          else if (_dropMode) cmi.Folder=baseFolder;
+          if (n<3) FillCommand(cmi.CommandInternalID,mainString,cmi);
+          else { cmi.Verb=kMainVerb; cmi.Verb+=".Extract."; cmi.Verb.Add_UInt32(n); }
+          UString target=specFolder;
+          ReduceString(target);
+          cmi.UserString=NLayout::Label(n,g_LangID.IsEqualTo_Ascii_NoCase("zh-cn"),target);
+          _commandMap.Add(cmi);
+          MyInsertMenu(popupMenu,subIndex++,currentCommandID++,cmi.UserString,bitmap);
         }
       }
 
@@ -1151,7 +1226,7 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU hMenu, UINT indexMenu,
   ODS("+ QueryContextMenu() END")
   ODS_SPRF_s(sprintf(s, "Commands=%u currentCommandID - commandIDFirst = %u",
       _commandMap.Size(), numCommands))
-  if (_commandMap.Size() != numCommands)
+  if (_commandMap.Size()-initialCount != numCommands)
     throw 20190818;
   /*
   FOR_VECTOR (k, _commandMap)
@@ -1286,7 +1361,7 @@ HRESULT CZipContextMenu::InvokeCommandCommon(const CCommandMapItem &cmi)
         ExtractArchives(_fileNames, cmi.Folder,
             (cmdID == kExtract), // showDialog
             (cmdID == kExtractTo) && _elimDup.Val, // elimDup
-            _writeZone
+            _writeZone, (UInt32)-1, cmi.ExtractAction
             );
         break;
       }

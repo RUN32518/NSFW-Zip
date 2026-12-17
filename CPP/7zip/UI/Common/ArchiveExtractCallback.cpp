@@ -1375,6 +1375,17 @@ HRESULT CArchiveExtractCallback::CheckExistFile(FString &fullProcessedPath, bool
 
   if (fileInfo.Find(fullProcessedPath))
   {
+#ifdef NSFWZIP_PLANNER
+    if (Inputs && !StageNames) {
+      FString full;
+      if (!NDir::MyGetFullPathName(fullProcessedPath,full)) return E_FAIL;
+      const UStringVector *lists[]={Inputs,Volumes};
+      for (auto list:lists) if (list) {
+        FOR_VECTOR(i,(*list))
+          if (full.IsEqualTo_NoCase((*list)[i])) return HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION);
+      }
+    }
+#endif
     if (_overwriteMode == NExtract::NOverwriteMode::kSkip)
       return S_OK;
     
@@ -2138,6 +2149,9 @@ Z7_COM7F_IMF(CArchiveExtractCallback::GetStream(const UInt32 index, ISequentialO
       }
       bool needExit = true;
       RINOK(GetExtractStream(outStreamLoc, needExit))
+#ifdef NSFWZIP_PLANNER
+      if (needExit || _itemFailure) Incomplete=true;
+#endif
       if (needExit)
         return S_OK;
     }
@@ -3092,7 +3106,22 @@ Z7_COM7F_IMF(CArchiveExtractCallback::SetOperationResult(Int32 opRes))
 #ifdef NSFWZIP_PLANNER
   if (_extractMode && opRes == NArchive::NExtract::NOperationResult::kOK &&
       !_itemFailure && _index < CompletedItems.Size())
+  {
     CompletedItems[_index] = 1;
+    if (!StageNames && !TrackRoot.IsEmpty() && !MultipleOutputs) {
+      const UString path=fs2us(_diskFilePath);
+      if (!path.IsPrefixedBy_NoCase(TrackRoot)) MultipleOutputs=true;
+      else if (path.Len()>TrackRoot.Len()) {
+        const int end=path.Find(WCHAR_PATH_SEPARATOR,TrackRoot.Len());
+        if (end<0 && !_item.IsDir) MultipleOutputs=true;
+        else {
+          UString dir=end<0?path:path.Left((unsigned)end);
+          if (SingleFolder.IsEmpty()) SingleFolder=dir;
+          else if (!SingleFolder.IsEqualTo_NoCase(dir)) MultipleOutputs=true;
+        }
+      }
+    }
+  }
 #endif
   return _extractCallback2->SetOperationResult(opRes, BoolToInt(_encrypted));
   

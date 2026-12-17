@@ -236,6 +236,10 @@ bool CExtractDialog::OnInit()
   _overwriteMode.Attach(GetItem(IDC_EXTRACT_OVERWRITE_MODE));
 #ifdef NSFWZIP_PLANNER
   const bool zh = g_LangID.IsEqualTo_Ascii_NoCase("zh-cn");
+  SetItemText(6366,zh?L"解压成功后删除源文件":L"Delete source after success");
+  CheckButton(6366,CanDelete && DeleteSource);
+  EnableItem(6366,CanDelete);
+  EnableItem(IDC_PLAN_MODE,CanDelete);
   SetItemText(IDT_PLAN_MODE, zh ? L"解压方式" : L"Extraction mode:");
   _mode.Attach(GetItem(IDC_PLAN_MODE));
   _mode.AddString(zh ? L"普通解压" : L"Normal Extract");
@@ -374,7 +378,8 @@ void AddUniqueString(UStringVector &list, const UString &s)
 void CExtractDialog::OnOK()
 {
 #ifdef NSFWZIP_PLANNER
-  PlanMode = (NPlan::Mode)_mode.GetCurSel();
+  DeleteSource=CanDelete && IsButtonCheckedBool(6366);
+  PlanMode = CanDelete ? (NPlan::Mode)_mode.GetCurSel() : NPlan::Ordinary;
   NDesk::fileCP=NDesk::SelectedCP(GetItem(IDC_FILE_CP));
   NDesk::passwordCP=NDesk::SelectedCP(GetItem(IDC_PASSWORD_CP));
 #endif

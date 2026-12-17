@@ -1,7 +1,7 @@
 PROG = NSFW-ZipShell.dll
 DEF_FILE = Explorer.def
 CFLAGS = $(CFLAGS) \
-  -DZ7_LANG \
+  -utf-8 -DZ7_LANG \
 
 !IFDEF UNDER_CE
 LIBS = $(LIBS) Commctrl.lib

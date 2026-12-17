@@ -87,6 +87,8 @@ public:
   UString DirPath;
   UString ArcPath;
 #ifdef NSFWZIP_PLANNER
+  bool DeleteSource=false;
+  bool CanDelete=false;
   NPlan::Mode PlanMode = NPlan::Ordinary;
 #endif
 

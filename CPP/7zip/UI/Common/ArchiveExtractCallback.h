@@ -504,6 +504,10 @@ public:
   // GUI-only staging. Empty entries must never receive output.
   const UStringVector *StageNames = NULL;
   bool StageFailed = false;
+  bool Incomplete = false;
+  const UStringVector *Inputs = NULL, *Volumes = NULL;
+  UString TrackRoot, SingleFolder;
+  bool MultipleOutputs = false;
   CByteBuffer CompletedItems;
 #endif
   UInt64 NumFiles;

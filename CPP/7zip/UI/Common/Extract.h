@@ -62,6 +62,11 @@ struct CExtractOptions: public CExtractOptionsBase
 #ifdef NSFWZIP_PLANNER
   NPlan::Mode PlanMode = NPlan::Ordinary;
   bool BesideSource = false;
+  bool DeleteSource = false;
+  bool NamedFolder = false;
+  mutable UString ActualFolder;
+  mutable UString OutputBase;
+  mutable UString CompoundName;
   bool CleanMetadata = true;
   mutable int BatchConflict[4] = {};
 #endif

@@ -7,6 +7,8 @@
 #include "../../../Windows/Control/ComboBox.h"
 #include "../../../Windows/Control/ListView.h"
 
+#include "../Explorer/MenuLayout.h"
+
 struct CShellDll
 {
   FString Path;
@@ -21,8 +23,12 @@ struct CShellDll
 class CMenuPage: public NWindows::NControl::CPropertyPage
 {
   bool _initMode;
+  NLayout::Layout _layout;
+  unsigned _level=1;
+  void LoadLevel();
+  void Preview(int select=0);
+  bool EditLevel(unsigned id);
 
-  bool _cascaded_Changed;
   bool _menuIcons_Changed;
   bool _elimDup_Changed;
   bool _writeZone_Changed;
@@ -30,7 +36,6 @@ class CMenuPage: public NWindows::NControl::CPropertyPage
 
   void Clear_MenuChanged()
   {
-    _cascaded_Changed = false;
     _menuIcons_Changed = false;
     _elimDup_Changed = false;
     _writeZone_Changed = false;

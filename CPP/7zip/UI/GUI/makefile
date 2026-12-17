@@ -12,6 +12,7 @@ CFLAGS = $(CFLAGS) -DZ7_DEVICE_FILE
 !ENDIF
 
 GUI_OBJS = \
+  $O\Batch.obj \
   $O\PlannedExtract.obj \
   $O\PlanConflict.obj \
   $O\BenchmarkDialog.obj \
@@ -110,7 +111,7 @@ AR_COMMON_OBJS = \
   $O\ItemNameUtils.obj \
   $O\OutStreamWithCRC.obj \
 
-LIBS = $(LIBS) crypt32.lib
+LIBS = $(LIBS) crypt32.lib uuid.lib
 FM_OBJS = \
   $O\Desktop.obj \
   $O\Vault.obj \

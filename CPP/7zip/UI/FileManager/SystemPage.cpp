@@ -1,6 +1,7 @@
 // SystemPage.cpp
 
 #include "StdAfx.h"
+#include "Desktop.h"
 #include "../../../../C/NsfwZip.h"
 
 #include "../../../Common/MyWindows.h"
@@ -162,6 +163,9 @@ bool CSystemPage::OnInit()
   LangSetDlgItems(*this, kLangIDs, Z7_ARRAY_SIZE(kLangIDs));
 #endif
 
+  SetItemText(6363,NDesk::Tr(L"全选",L"Select all"));
+  SetItemText(6364,NDesk::Tr(L"全不选",L"Clear selection"));
+  SetItemText(6365,NDesk::Tr(L"Windows 默认应用...",L"Windows defaults..."));
   _listView.Attach(GetItem(IDL_SYSTEM_ASSOCIATE));
   _listView.SetUnicodeFormat();
   DWORD newFlags = LVS_EX_FULLROWSELECT;
@@ -358,6 +362,9 @@ bool CSystemPage::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
       _listView.SelectAll();
       return true;
     */
+    case 6363: _listView.SelectAll(); return true;
+    case 6364: ListView_SetItemState((HWND)_listView,-1,0,LVIS_SELECTED); return true;
+    case 6365: ShellExecuteW(*this,L"open",L"ms-settings:defaultapps",NULL,NULL,SW_SHOWNORMAL); return true;
     case IDB_SYSTEM_CURRENT:
     case IDB_SYSTEM_ALL:
       ChangeState(buttonID == IDB_SYSTEM_CURRENT ? 0 : 1);

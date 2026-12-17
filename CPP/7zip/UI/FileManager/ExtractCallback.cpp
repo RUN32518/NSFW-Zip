@@ -61,6 +61,7 @@ void CExtractCallbackImp::Init()
 
 void CExtractCallbackImp::AddError_Message(LPCWSTR s)
 {
+  ++IssueCount;
   ThereAreMessageErrors = true;
   ProgressDialog->Sync.AddError_Message(s);
 }
@@ -261,6 +262,7 @@ Z7_COM7F_IMF(CExtractCallbackImp::MessageError(const wchar_t *s))
 
 HRESULT CExtractCallbackImp::MessageError(const char *message, const FString &path)
 {
+  ++IssueCount;
   ThereAreMessageErrors = true;
   ProgressDialog->Sync.AddError_Message_Name(GetUnicodeString(message), fs2us(path));
   return S_OK;

@@ -128,7 +128,7 @@ HRESULT CThreadExtracting::ProcessVirt()
 #ifdef NSFWZIP_PLANNER
   // The progress thread turns a non-empty final error into a failure.
   // Do not prepend the generic E_FAIL description to the specific reason.
-  if (Options->PlanMode != NPlan::Ordinary && res == E_FAIL &&
+  if (res == E_FAIL &&
       !FinalMessage.ErrorMessage.Message.IsEmpty())
     return S_OK;
 #endif
@@ -211,6 +211,11 @@ HRESULT ExtractGUI(
     if (showDialog)
     {
       CExtractDialog dialog;
+#ifdef NSFWZIP_PLANNER
+      dialog.CanDelete=wildcardCensor.AreAllAllowed() && !options.StdInMode && !options.StdOutMode &&
+          !options.ExcludeDirItems && !options.ExcludeFileItems;
+      dialog.DeleteSource=options.DeleteSource;
+#endif
       FString outputDirFull;
       if (!MyGetFullPathName(outputDir, outputDirFull))
       {
@@ -244,6 +249,9 @@ HRESULT ExtractGUI(
       outputDir = us2fs(dialog.DirPath);
 #ifdef NSFWZIP_PLANNER
       options.PlanMode = dialog.PlanMode;
+      options.DeleteSource=dialog.DeleteSource;
+      options.BesideSource=false;
+      options.NamedFolder=false;
 #endif
 
       options.OverwriteMode = dialog.OverwriteMode;

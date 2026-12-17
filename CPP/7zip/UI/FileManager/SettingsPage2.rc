@@ -7,6 +7,9 @@
 
 CAPTION "Settings"
 BEGIN
+  MY_CONTROL_CHECKBOX ("Open the output folder after successful extraction", 6360, m, 201, xc)
+  LTEXT "When source deletion is requested",6361,m,223,xc,10
+  COMBOBOX 6362,m,236,190,55,CBS_DROPDOWNLIST | WS_TABSTOP
   MY_CONTROL_CHECKBOX ("Automatically remove system metadata files and folders",
       IDX_SETTINGS_CLEAN_METADATA, m, 184, xc)
   MY_CONTROL_CHECKBOX ( "Show "".."" item",      IDX_SETTINGS_SHOW_DOTS,            m,  8, xc)

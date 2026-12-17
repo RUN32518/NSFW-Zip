@@ -659,7 +659,7 @@ static int WINAPI WinMain2(int nCmdShow)
   SplitStringToTwoStrings(commandsString, paramString, tailString);
   paramString.Trim();
   tailString.Trim();
-  if (NPlan::Parse(paramString) != NPlan::Ordinary)
+  if (NPlan::Parse(paramString) != NPlan::Ordinary || paramString==L"--here" || paramString==L"--to")
   {
     const UString exe = fs2us(NWindows::NDLL::GetModuleDirPrefix()) + L"NSFW-ZipG.exe";
     UString cmd = L"\"" + exe + L"\" " + commandsString;

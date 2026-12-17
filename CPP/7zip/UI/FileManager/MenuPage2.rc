@@ -8,17 +8,23 @@ CAPTION "NSFW-Zip"
 BEGIN
   MY_CONTROL_CHECKBOX ( "Integrate NSFW-Zip to shell context menu", IDX_SYSTEM_INTEGRATE_TO_MENU, m, m, xc)
   MY_CONTROL_CHECKBOX ( "(32-bit)", IDX_SYSTEM_INTEGRATE_TO_MENU_2, m, m + 14, xc)
-  MY_CONTROL_CHECKBOX ( "Cascaded context menu", IDX_SYSTEM_CASCADED_MENU, m, m + 28, xc)
-  MY_CONTROL_CHECKBOX ( "Icons in context menu", IDX_SYSTEM_ICON_IN_MENU, m, m + 42, xc)
-  MY_CONTROL_CHECKBOX ( "Eliminate duplication of root folder", IDX_EXTRACT_ELIM_DUP, m, m + 56, xc)
+  MY_CONTROL_CHECKBOX ( "Icons in context menu", IDX_SYSTEM_ICON_IN_MENU, m, m + 28, xc)
+  MY_CONTROL_CHECKBOX ( "Eliminate duplication of root folder", IDX_EXTRACT_ELIM_DUP, m, m + 42, xc)
 
-  LTEXT    "Propagate Zone.Id stream:", IDT_SYSTEM_ZONE, m, m + 70, xc - zoneX, 8
-  COMBOBOX  IDC_SYSTEM_ZONE, m + xc - zoneX, m + 70 - 2, zoneX, 50, MY_COMBO
+  LTEXT    "Propagate Zone.Id stream:", IDT_SYSTEM_ZONE, m, m + 56, xc - zoneX, 8
+  COMBOBOX  IDC_SYSTEM_ZONE, m + xc - zoneX, m + 56 - 2, zoneX, 50, MY_COMBO
 
-  LTEXT    "Context menu items:", IDT_SYSTEM_CONTEXT_MENU_ITEMS, m, m + 84, xc, 8
-  CONTROL  "List", IDL_SYSTEM_OPTIONS, "SysListView32",
-           LVS_REPORT | LVS_SINGLESEL | LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP,
-           m, m + y, xc, yc - y
+  CONTROL "Main Context Menu",6350,"Button",BS_AUTORADIOBUTTON|WS_GROUP|WS_TABSTOP,m,m+76,78,12
+  CONTROL "Submenu",6351,"Button",BS_AUTORADIOBUTTON|WS_TABSTOP,m+80,m+76,70,12
+  LTEXT "Preview",6352,m+154,m+77,142,10
+  CONTROL "Commands",IDL_SYSTEM_OPTIONS,"SysListView32",LVS_REPORT|LVS_SINGLESEL|LVS_NOCOLUMNHEADER|WS_BORDER|WS_TABSTOP|WS_GROUP,m,m+92,148,148
+  LISTBOX 6353,m+154,m+92,146,148,LBS_NOINTEGRALHEIGHT|LBS_NOTIFY|WS_TABSTOP|WS_BORDER|WS_VSCROLL
+  PUSHBUTTON "Select all",6354,m,m+246,70,14
+  PUSHBUTTON "Clear all",6355,m+76,m+246,70,14
+  PUSHBUTTON "Up",6356,m+154,m+246,70,14
+  PUSHBUTTON "Down",6357,m+230,m+246,70,14
+  PUSHBUTTON "Add separator",6358,m+154,m+264,70,14
+  PUSHBUTTON "Remove separator",6359,m+230,m+264,70,14
 END
 
 
