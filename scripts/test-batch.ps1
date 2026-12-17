@@ -1,0 +1,67 @@
+# Run after build-desktop.ps1 in a test account with NSFW-Zip closed.
+# Faults builds a separate GUI in build/. Never patch the distribution.
+[CmdletBinding()]
+param([switch]$Faults, [string]$VisualStudioPath)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+if (!$VisualStudioPath) {
+    $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $VisualStudioPath = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+}
+$vars = Join-Path $VisualStudioPath 'VC\Auxiliary\Build\vcvars64.bat'
+$previous = $env:NSFW_APP
+Push-Location $root
+try {
+    $env:NSFW_APP = "$root\dist\NSFW-Zip-x64"
+    if (!$Faults) {
+        & $env:ComSpec /d /c ('call "' + $vars + '" && cl /nologo /EHsc /utf-8 /Fo:build\shell-layout.obj /Fe:build\shell-layout.exe tests\shell-layout.cpp shell32.lib user32.lib ole32.lib uuid.lib')
+        if ($LASTEXITCODE) { throw 'Shell probe compilation failed' }
+        python -X utf8 tests/test-batch.py
+    } else {
+        $work = "$root\build\faults-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $work | Out-Null
+        foreach ($folder in 'C','CPP','Asm') {
+            Copy-Item "$root\$folder" $work -Recurse
+        }
+        Copy-Item $env:NSFW_APP "$work\app" -Recurse
+        $env:NSFW_APP = "$work\app"
+        Write-Host "Isolated test build $work"
+        $from="$PWD\CPP\7zip\UI\GUI"
+        $to="$work\CPP\7zip\UI\GUI"
+        $b=[IO.File]::ReadAllText("$from\Batch.cpp")
+        $trace=@'
+              {
+                wchar_t file[MAX_PATH];
+                if (GetEnvironmentVariableW(L"NSFW_TEST_LOG",file,MAX_PATH)) {
+                  HANDLE stream=CreateFileW(file,FILE_APPEND_DATA,FILE_SHARE_READ,NULL,OPEN_ALWAYS,0,NULL);
+                  DWORD n;
+                  WriteFile(stream,dir.c_str(),(DWORD)(dir.size()*2),&n,NULL);
+                  WriteFile(stream,L"\n",2,&n,NULL);
+                  CloseHandle(stream);
+                }
+              }
+'@
+        $b=$b.Replace('ShellExecuteW(NULL,L"open",dir.c_str(),NULL,NULL,SW_SHOWNORMAL);',$trace).Replace('if (!set) return E_NOTIMPL;', 'if (removed==1 && failed.find(L"partial_failure")!=wstring::npos) return E_ACCESSDENIED; if (!set) return E_NOTIMPL;').Replace('  const wstring &path=file.path;','  const wstring &path=file.path; if (path.find(L"no_bin")!=wstring::npos) return E_NOTIMPL;')
+        if (!$b.Contains('partial_failure') -or !$b.Contains('no_bin') -or !$b.Contains('NSFW_TEST_LOG')) { throw 'Batch injection failed' }
+        [IO.File]::WriteAllText("$to\Batch.cpp",$b)
+        $f=[IO.File]::ReadAllText("$from\PlannedExtract.cpp").Replace('      Disk now(e.output);','      if (e.output.find(L"full_disk")!=wstring::npos) { SetLastError(ERROR_DISK_FULL); SystemError(e.output); } Disk now(e.output);')
+        if (!$f.Contains('full_disk')) { throw 'Disk injection failed' }
+        [IO.File]::WriteAllText("$to\PlannedExtract.cpp",$f)
+        Push-Location $to
+        try {
+            & $env:ComSpec /d /c ('call "'+$vars+'" && nmake /NOLOGO PLATFORM=x64') *> "$work\fault.log"
+            if ($LASTEXITCODE) {
+                Get-Content "$work\fault.log" -Tail 8
+                throw "Injection build failed"
+            }
+            Copy-Item x64\NSFW-ZipG.exe "$work\app\NSFW-ZipG.exe" -Force
+        } finally {
+            Pop-Location
+        }
+        python -X utf8 tests/test-batch.py --faults
+    }
+    if ($LASTEXITCODE) { throw 'Batch tests failed' }
+} finally {
+    $env:NSFW_APP = $previous
+    Pop-Location
+}
