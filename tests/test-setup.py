@@ -1,0 +1,164 @@
+import os, runpy, sys
+from pathlib import Path
+globals().update({k:v for k,v in runpy.run_path('tests/test-credentials.py').items() if not k.startswith('__')})
+lab=Path(os.environ["SANDBOX"]).resolve()
+assert lab.parent==ROOT/"build" and lab.name.startswith("release-") and len(lab.name)==40
+assert (lab/"LAB").read_text().strip()==lab.name[8:], "Only run against a sandbox build"
+def controls(w):
+    out=[]
+    @enum
+    def take(h,_):
+        if user.IsWindowVisible(h):
+            cl=c.create_unicode_buffer(100)
+            user.GetClassNameW(h,cl,len(cl))
+            out.append((h,user.GetDlgCtrlID(h),cl.value,label(h)))
+        return 1
+    user.EnumChildWindows(w,take,0)
+    return out
+def button(h):
+    user.PostMessageW(h,245,0,0)
+    time.sleep(.2)
+setup=next((lab/"out").glob("*-x64.exe"))
+folder=lab/"Installed"
+
+import shutil
+db=r"Software\NSFWZip-Test-"+lab.name[8:]
+userkey=winreg.HKEY_CURRENT_USER
+classes="Classes\\"
+server=classes+r"CLSID\{B17AAF26-905B-482A-ACAB-A9517E0682D0}\InprocServer32"
+prefs="NSFW-Zip"
+def read(path,name=""):
+    try:
+        with winreg.OpenKey(userkey, db+"\\"+path) as k:return winreg.QueryValueEx(k,name)[0]
+    except FileNotFoundError:return None
+def write(path,value,name=""):
+    with winreg.CreateKey(userkey,db+"\\"+path) as k:winreg.SetValueEx(k,name,0,1,value)
+def checked(h):
+    return bool(send(h,240,0,None))
+def await_finish(p):
+    end=time.monotonic()+9
+    while p.poll()==None:
+        assert time.monotonic()<end,[(label(h),[s for _,_,_,s in controls(h) if s][:12]) for h in windows(p.pid)]
+        for w in windows(p.pid):
+            if get(w,1) and ("完成" in label(get(w,1)) or "Finish" in label(get(w,1))):
+                button(get(w,1))
+                break
+        time.sleep(.05)
+    assert p.returncode==0,p.returncode
+def run_wizard(chinese,shell):
+    p=subprocess.Popen([setup])
+    try:
+        w=wait_for(p.pid,lambda w:get(w,1002) and get(w,1))
+        box=get(w,1002)
+        for i in range(send(box,0x146,0,None)):
+            send(box,0x14e,i,None)
+            if ('English' not in label(box))==chinese:break
+        assert ('English' not in label(box))==chinese
+        button(get(w,1))
+        w=wait_for(p.pid,lambda w:'NSFW-Zip ' in label(w) and get(w,1))
+        button(get(w,1))
+        assert str(folder) in [s for _,_,t,s in controls(w) if t=='Edit']
+        button(get(w,1))
+        form={s:h for h,_,t,s in controls(w) if t=='Button' and s}
+        kinds={s:h for s,h in form.items() if s.startswith('.')}
+        assert len(kinds)==40 and not any(checked(h) for h in kinds.values()),list(form)
+        menu=next(h for s,h in form.items() if 'NSFW-Zip' in s)
+        assert checked(menu)
+        if not shell:button(menu)
+        button(form['全选' if chinese else 'Select all'])
+        assert all(checked(h) for h in kinds.values())
+        button(form['全不选' if chinese else 'Clear all'])
+        assert not any(checked(h) for h in kinds.values())
+        button(kinds['.zip'])
+        button(kinds['.rar'])
+        click(w)
+        time.sleep(.4)
+        await_finish(p)
+    finally:
+        if p.poll()==None:p.kill();p.wait()
+
+def uninstall(chinese,settings,vault):
+    exe=lab/'uninstaller-test.exe'
+    shutil.copyfile(folder/'Uninstall.exe',exe)
+    p=subprocess.Popen('"'+str(exe)+'" _?='+str(folder))
+    try:
+        w=wait_for(p.pid,lambda w:get(w,1) and any("密码管理器" in t or "Password Manager" in t for _,_,_,t in controls(w)))
+        options=[(s,h) for h,_,t,s in controls(w) if t=='Button' and ('同时删除' in s or 'Also delete' in s)]
+        assert len(options)==2 and all(not checked(h) for s,h in options),options
+        assert ('同时删除' in options[0][0])==chinese
+        if settings:button(options[0][1])
+        if vault:button(options[1][1])
+        click(w)
+        time.sleep(.4)
+        if vault:
+            question=wait_for(p.pid,lambda h:h!=w and get(h,6))
+            button(get(question,6))
+        await_finish(p)
+    finally:
+        if p.poll()==None:p.kill();p.wait()
+
+def suite():
+    passwords=lab/'Profile'/'Passwords.dat'
+    write(classes+r".zip\OpenWithProgids",'keep','Bandizip.zip')
+    write(classes+r"*\shellex\ContextMenuHandlers\7-Zip",'unchanged')
+    write(classes+r"*\shellex\ContextMenuHandlers\NSFW-Zip-Portable",'portable')
+    for i in range(4):
+        settings,vault=bool(i&1),bool(i&2)
+        chinese=i%2==0
+        write(classes+".zip","7-Zip.zip")
+        write(classes+".rar","Bandizip.rar")
+        write(r"Machine\Classes\.7z",'NSFW-Zip.7z')
+        write(r"Machine\Classes\NSFW-Zip.7z\shell\open\command",'"'+str(folder/'NSFW-Zip.exe')+'" "%1"')
+        write(r"Machine\Classes\NSFW-Zip.7z",'Original.7z','PreviousProgID')
+        write(r"Machine\Classes\NSFW-Zip.cab\shell\open\command",'foreign path')
+        write(prefs,"seed","Preference")
+        passwords.parent.mkdir(exist_ok=True)
+        passwords.write_bytes(b"synthetic test marker")
+        run_wizard(chinese,i!=1)
+        assert read(classes+".zip")=="NSFW-Zip.zip"
+        assert read(classes+r'NSFW-Zip.zip\shell\open\command')=='"'+str(folder/'NSFW-Zip.exe')+'" "%1"'
+        assert read(classes+'.7z') is None
+        assert (read(server)==str(folder/'NSFW-ZipShell.dll'))==(i!=1)
+        assert (folder/'NSFW-ZipG.exe').is_file() and (lab/'Start'/'NSFW-Zip.lnk').is_file()
+        assert all((folder/path.relative_to(lab/'desktop')).read_bytes()==path.read_bytes()
+                   for path in (lab/'desktop').rglob('*') if path.is_file())
+        if i==0:
+            # Keep the DLL open without delete sharing. An unattended run must
+            # fail before deleting settings or unregistering handlers.
+            guard=lab/'uninstall-locked.exe'
+            shutil.copyfile(folder/'Uninstall.exe',guard)
+            with (folder/'NSFW-ZipShell.dll').open('rb'):
+                result=subprocess.run('"'+str(guard)+'" /S _?='+str(folder),timeout=10)
+                assert result.returncode!=0
+            assert read(server)==str(folder/'NSFW-ZipShell.dll')
+            assert (folder/'NSFW-Zip.exe').is_file() and read(prefs,"Preference")=="seed"
+            print("PASS uninstall protection with an occupied DLL",flush=True)
+            subprocess.run([setup,'/S'],timeout=10,check=True)
+            assert read(classes+r"NSFW-Zip.zip","PreviousProgID")=="7-Zip.zip"
+        write(classes+".rar",'Other.rar')
+        if i==3:
+            write(classes+".zip",'NSFW-Zip-Portable.zip')
+            write(classes+"NSFW-Zip-Portable.zip",'NSFW-Zip.zip','PreviousProgID')
+        marker=folder/'user-created.txt'
+        marker.write_text('unrelated')
+        uninstall(chinese,settings,vault)
+        assert marker.read_text()=='unrelated'
+        marker.unlink()
+        assert not list(folder.iterdir()),list(folder.iterdir())
+        assert (read(prefs,"Preference") is None)==settings
+        assert passwords.exists()!=vault
+        if not vault:assert passwords.read_bytes()==b"synthetic test marker"
+        assert read(r"Machine\Classes\.7z")=="Original.7z"
+        assert read(r"Machine\Classes\NSFW-Zip.cab\shell\open\command")=="foreign path"
+        assert read(classes+".rar")=='Other.rar'
+        if i==3:
+            assert read(classes+".zip")=='NSFW-Zip-Portable.zip'
+            assert read(classes+'NSFW-Zip-Portable.zip','PreviousProgID')=='7-Zip.zip'
+        else:assert read(classes+".zip")=="7-Zip.zip"
+        assert read(classes+r".zip\OpenWithProgids","Bandizip.zip")=='keep'
+        assert not read(server) and read(classes+r"*\shellex\ContextMenuHandlers\7-Zip")=='unchanged'
+        assert read(classes+r"*\shellex\ContextMenuHandlers\NSFW-Zip-Portable")=='portable'
+        assert not (lab/'Start'/'NSFW-Zip.lnk').exists()
+        assert not read(r"Microsoft\Windows\CurrentVersion\Uninstall\NSFW-Zip","InstallLocation")
+        print("PASS setup", "zh" if chinese else "en", "remove settings",settings,"remove vault",vault,flush=True)
+if __name__=="__main__":suite()

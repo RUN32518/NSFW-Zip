@@ -1,0 +1,88 @@
+# Windows 10 x64. Uses clean application snapshots, never the user's run directory.
+[CmdletBinding()]
+param([switch]$Lab, [switch]$ReuseBuild, [ValidatePattern('^[a-f0-9]{32}$')][string]$LabId, [switch]$BinaryOnly)
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+$versionHeader=Get-Content "$root\C\NsfwZip.h" -Raw
+$ver=[regex]::Match($versionHeader,'NSFWZIP_VERSION "([0-9.]+)"').Groups[1].Value
+$clsid=[regex]::Match($versionHeader,'#else\s+#define NSFWZIP_HANDLER NSFWZIP_NAME\s+#define NSFWZIP_CLSID "([^"]+)"').Groups[1].Value
+if (!$ver -or !$clsid) { throw 'Missing product identity' }
+$token=if ($Lab -and $LabId) { $LabId } else { [guid]::NewGuid().ToString('N') }
+$work="$root\build\release-$token"
+New-Item -ItemType Directory -Path $work | Out-Null
+Write-Host "Release workspace $work"
+if (!$ReuseBuild) {
+    & "$root\scripts\build-desktop.ps1"
+    & "$root\scripts\build-desktop.ps1" -Portable
+}
+$archive="$root\build\nsis-3.13.zip"
+if (!(Test-Path -LiteralPath $archive)) {
+    Invoke-WebRequest 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip' -UseBasicParsing -OutFile $archive
+}
+if ((Get-FileHash -LiteralPath $archive).Hash -ne 'BA63DFFC4410EE89193E1CB5A41989991BD77C61068DA17E3156D136B7B0B3D8') { throw 'NSIS archive mismatch' }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::ExtractToDirectory($archive,$work)
+$nsis="$work\nsis-3.13"
+$utf8=[Text.UTF8Encoding]::new($true)
+$base="NSFW-Zip-v$ver"
+$files=@('NSFW-Zip.exe','NSFW-ZipG.exe','NSFW-ZipShell.dll','7z.dll','7z.exe','7-zip.chm','Lang\zh-cn.txt','Lang\en.ttt','License.txt','copying.txt','unRarLicense.txt')
+foreach ($flavor in 'desktop','portable') {
+    $build=(Get-ChildItem "$root\build\$flavor-*" -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName
+    $hashes=Import-Csv "$build\SHA256.csv"
+    $dest="$work\$flavor"
+    New-Item -ItemType Directory -Path "$dest\Lang" | Out-Null
+    foreach ($file in $files) {
+        $src="$build\app\$file"
+        if ((Get-FileHash -LiteralPath $src).Hash -ne ($hashes | Where-Object File -eq $file).Hash) { throw "Unverified $src" }
+        Copy-Item -LiteralPath $src -Destination "$dest\$file"
+    }
+    if ((Get-Item "$dest\NSFW-Zip.exe").VersionInfo.ProductVersion -ne $ver) { throw "Rebuild $flavor" }
+    $notice=(Get-Content "$root\packaging\NOTICE.txt" -Raw -Encoding UTF8).Replace('@VERSION@',$ver)
+    [IO.File]::WriteAllText("$dest\NOTICE.txt",$notice,$utf8)
+}
+Copy-Item "$nsis\COPYING" "$work\desktop\NSIS-COPYING.txt"
+# Same extension/index table read by CArchiveFolderManager in the System page.
+$table=Get-Content "$root\CPP\7zip\Bundles\Format7zF\resource.rc" -Raw
+$line=[regex]::Match($table,'(?m)^\s*100\s+"([^"]+)"').Groups[1].Value
+$exts=[regex]::Matches($line,'([a-zA-Z0-9]+):(\d+)')
+if ($exts.Count -lt 3 -or $exts.Count -gt 42) { throw 'Review the association page layout' }
+$lines=@('!macro Formats callback')
+for ($i=0; $i -lt $exts.Count; $i++) {
+    $match=$exts[$i]
+    $lines+='!insertmacro ${{callback}} {0} {1} {2} {3}' -f $match.Groups[1].Value,$match.Groups[2].Value,(49*($i%6)),[int](21+13*[Math]::Floor($i/6))
+}
+$lines+='!macroend'
+[IO.File]::WriteAllLines("$work\formats.nsh",[string[]]$lines,$utf8)
+$delete=foreach ($file in ($files+@('NOTICE.txt','NSIS-COPYING.txt'))) {
+    'IfFileExists "$INSTDIR\'+$file+'" 0 +2'
+    'Delete "$INSTDIR\'+$file+'"'
+}
+[IO.File]::WriteAllLines("$work\remove.nsh",[string[]]$delete,$utf8)
+$artifacts="$work\out"
+New-Item -ItemType Directory -Path $artifacts | Out-Null
+$setup="$artifacts\$base-x64.exe"
+$opts=@('/V2','/INPUTCHARSET','UTF8',"/DROOT=$root","/DWORK=$work","/DVER=$ver","/DCLASSID=$clsid","/DOUTPUT=$setup","/DPAYLOAD=$work\desktop")
+if ($Lab) { $opts+="/DLAB=$token" }
+& "$nsis\Bin\makensis.exe" @opts "$root\packaging\NSFW-Zip.nsi"
+if ($LASTEXITCODE -or !(Test-Path -LiteralPath $setup)) { throw 'Installer build failed' }
+$portable="$artifacts\$base-x64-Portable.zip"
+[IO.Compression.ZipFile]::CreateFromDirectory("$work\portable",$portable)
+Write-Host "Formats $($exts.Count)"
+if ($Lab) { [IO.File]::WriteAllText("$work\LAB",$token) }
+if (!$Lab) {
+    if (!$BinaryOnly) {
+        $status=git -C $root status --porcelain -- C CPP Asm DOC scripts tests packaging
+        if ($LASTEXITCODE -or $status) { throw 'Commit release sources before archiving' }
+        $source="$artifacts\$base-Source.zip"
+        git -C $root archive --format=zip "--prefix=$base-Source/" "--output=$source" HEAD -- Asm C CPP DOC scripts tests packaging README.md .gitattributes .gitignore
+        if ($LASTEXITCODE) { throw 'Source archive failed' }
+    }
+    $manifest=Get-ChildItem $artifacts -File | Sort-Object Name | ForEach-Object {
+        (Get-FileHash $_.FullName).Hash.ToLowerInvariant()+'  '+$_.Name
+    }
+    [IO.File]::WriteAllLines("$artifacts\SHA256SUMS.txt",[string[]]$manifest,[Text.Encoding]::ASCII)
+    $output=if ($BinaryOnly) { "$root\dist\$base-local" } else { "$root\dist\$base" }
+    New-Item -ItemType Directory -Force -Path $output | Out-Null
+    Copy-Item "$artifacts\*" -Destination $output -Force
+    Write-Host "Local artifacts $output"
+}
