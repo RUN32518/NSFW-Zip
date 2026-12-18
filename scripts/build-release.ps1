@@ -7,6 +7,19 @@ $versionHeader=Get-Content "$root\C\NsfwZip.h" -Raw
 $ver=[regex]::Match($versionHeader,'NSFWZIP_VERSION "([0-9.]+)"').Groups[1].Value
 $clsid=[regex]::Match($versionHeader,'#else\s+#define NSFWZIP_HANDLER NSFWZIP_NAME\s+#define NSFWZIP_CLSID "([^"]+)"').Groups[1].Value
 if (!$ver -or !$clsid) { throw 'Missing product identity' }
+$base="NSFW-Zip-v$ver"
+if (!$Lab) {
+    $output = "$root\dist\$base-local"
+    if (!$BinaryOnly) {
+        $releaseRoot = git -C $root config --local --default "$root\dist" --get nsfwzip.releaseRoot
+        if ($LASTEXITCODE -or ![IO.Path]::IsPathFullyQualified($releaseRoot)) { throw 'Invalid nsfwzip.releaseRoot' }
+        $output = Join-Path $releaseRoot $base
+        # Preserve earlier releases whose checksum file also covers a separate source archive.
+        if (Test-Path -LiteralPath "$output\$base-Source.zip") {
+            throw "Existing release includes a source archive. Leaving $output unchanged."
+        }
+    }
+}
 $token=if ($Lab -and $LabId) { $LabId } else { [guid]::NewGuid().ToString('N') }
 $work="$root\build\release-$token"
 New-Item -ItemType Directory -Path $work | Out-Null
@@ -24,7 +37,6 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory($archive,$work)
 $nsis="$work\nsis-3.13"
 $utf8=[Text.UTF8Encoding]::new($true)
-$base="NSFW-Zip-v$ver"
 $files=@('NSFW-Zip.exe','NSFW-ZipG.exe','NSFW-ZipShell.dll','7z.dll','7z.exe','7-zip.chm','Lang\zh-cn.txt','Lang\en.ttt','License.txt','copying.txt','unRarLicense.txt')
 foreach ($flavor in 'desktop','portable') {
     $build=(Get-ChildItem "$root\build\$flavor-*" -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName
@@ -73,25 +85,14 @@ if ($Lab) { [IO.File]::WriteAllText("$work\LAB",$token) }
 if (!$Lab) {
     if (!$BinaryOnly) {
         $status=git -C $root status --porcelain -- C CPP Asm DOC scripts tests packaging docs README.md .gitattributes .gitignore
-        if ($LASTEXITCODE -or $status) { throw 'Commit release sources before archiving' }
-        $source="$artifacts\$base-Source.zip"
-        git -C $root archive --format=zip "--prefix=$base-Source/" "--output=$source" HEAD -- Asm C CPP DOC scripts tests packaging docs README.md .gitattributes .gitignore
-        if ($LASTEXITCODE) { throw 'Source archive failed' }
+        if ($LASTEXITCODE -or $status) { throw 'Commit release sources before publishing the packages' }
     }
-    $manifest=Get-ChildItem $artifacts -File | Sort-Object Name | ForEach-Object {
+    $manifest=Get-Item -LiteralPath $setup,$portable | Sort-Object Name | ForEach-Object {
         (Get-FileHash $_.FullName).Hash.ToLowerInvariant()+'  '+$_.Name
     }
-    [IO.File]::WriteAllLines("$artifacts\SHA256SUMS.txt",[string[]]$manifest,[Text.Encoding]::ASCII)
-    $releaseRoot = Join-Path $root 'dist'
-    if (!$BinaryOnly) {
-        $configured = git -C $root config --local --get nsfwzip.releaseRoot
-        if ($LASTEXITCODE -eq 0) {
-            if (![IO.Path]::IsPathFullyQualified($configured)) { throw 'nsfwzip.releaseRoot must be an absolute path' }
-            $releaseRoot = $configured
-        } elseif ($LASTEXITCODE -ne 1) { throw 'Cannot read nsfwzip.releaseRoot' }
-    }
-    $output = Join-Path $releaseRoot $(if ($BinaryOnly) { "$base-local" } else { $base })
+    $checksums="$artifacts\SHA256SUMS.txt"
+    [IO.File]::WriteAllLines($checksums,[string[]]$manifest,[Text.Encoding]::ASCII)
     New-Item -ItemType Directory -Force -Path $output | Out-Null
-    Copy-Item "$artifacts\*" -Destination $output -Force
+    Copy-Item -LiteralPath $setup,$portable,$checksums -Destination $output -Force
     Write-Host "Local artifacts $output"
 }

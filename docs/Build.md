@@ -2,17 +2,27 @@
 
 ## 从源码包构建
 
+从 [GitHub Releases](https://github.com/RUN32518/NSFW-Zip/releases) 打开所需版本，在 **Assets** 中下载 **Source code (zip)** 或 **Source code (tar.gz)**。归档包含对应标签的源码、构建脚本和测试。
+
 在 Windows x64 上安装 Visual Studio 2022 C++ Build Tools（含 MSVC x64 和 Windows SDK）与 PowerShell 7。将源码包完整解压到较短的可写路径，在包含 `C`、`CPP`、`scripts` 的根目录运行。
 
 ```powershell
 .\scripts\build-release.ps1 -BinaryOnly
 ```
 
-脚本建立独立的安装版和便携版源码副本，分别调用上游 NMAKE 工程。初次构建需要联网取得 7-Zip 26.06 语言与帮助资源、NSIS 3.13，脚本校验下载文件的 SHA-256。已有校验通过的 `build\7z2606-x64.exe` 和 `build\nsis-3.13.zip` 时可复用本地文件。结果位于 `dist\NSFW-Zip-v1.0.0-local`。
+脚本建立独立的安装版和便携版源码副本，分别调用上游 NMAKE 工程。初次构建需要联网取得 7-Zip 26.06 语言与帮助资源、NSIS 3.13，脚本校验下载文件的 SHA-256。已有校验通过的 `build\7z2606-x64.exe` 和 `build\nsis-3.13.zip` 时可复用本地文件。结果位于 `dist\NSFW-Zip-v<版本号>-local`。
 
 ## 从 Git 构建发行包
 
-在干净的 Git 检出目录运行 `.\scripts\build-release.ps1`，生成安装包、便携包、对应源码 ZIP 与哈希清单。需要源码归档时先提交全部发行文件。`-ReuseBuild` 只用于代码、资源、工具链均未变化的已验证构建。程序源文件变化后请完整重编译。
+在干净的 Git 检出目录运行 `.\scripts\build-release.ps1`。正式构建前先提交本次发行的所有改动。`-ReuseBuild` 只用于代码、资源、工具链均未变化的已验证构建。程序源文件变化后请完整重编译。
+
+发布时，将 `v<版本号>` 标签指向本次构建使用的提交，推送该标签并在 GitHub 上选择它创建 Release。手动上传以下三个附件。
+
+- `NSFW-Zip-v<版本号>-x64.exe`
+- `NSFW-Zip-v<版本号>-x64-Portable.zip`
+- `SHA256SUMS.txt`，只列出上述两个程序包的 SHA-256 校验值。
+
+GitHub 会根据标签生成 ZIP 和 tar.gz 源码下载链接。发布后请核对这两个链接。v1.0.0 保留原来的独立源码包和三项校验记录。若目标目录已包含同版本的独立源码包，脚本会停止写入，避免覆盖原有发布文件。
 
 正式发行包默认写入 `dist\NSFW-Zip-v<版本号>`。可在当前仓库运行 `git config --local nsfwzip.releaseRoot "D:\Releases\NSFW-Zip"` 指定本机的发行目录，脚本会在其中为每个版本单独建一个文件夹。该设置不影响 `-BinaryOnly`、`-Lab` 或其他人的检出目录。运行 `git config --local --unset nsfwzip.releaseRoot` 可恢复默认路径。
 

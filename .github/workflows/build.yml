@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Build the installer, portable ZIP and source ZIP
+      - name: Build the installer, portable ZIP and checksums
         shell: pwsh
         run: ./scripts/build-release.ps1
       - name: Verify checksums and run a local archive round trip
@@ -20,7 +20,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $manifest = Get-Item dist/NSFW-Zip-v*/SHA256SUMS.txt
-          foreach ($entry in Get-Content $manifest.FullName) {
+          $entries = @(Get-Content $manifest.FullName)
+          $base = $manifest.Directory.Name
+          $packages = @("$base-x64.exe", "$base-x64-Portable.zip")
+          $files = (Get-ChildItem -LiteralPath $manifest.DirectoryName -File).Name
+          if (Compare-Object ($packages + 'SHA256SUMS.txt') $files) { throw 'Unexpected release files' }
+          if (Compare-Object $packages @($entries | ForEach-Object { ($_ -split '  ', 2)[1] })) { throw 'Unexpected checksum entries' }
+          foreach ($entry in $entries) {
             $expected, $file = $entry -split '  ', 2
             $path = Join-Path $manifest.DirectoryName $file
             if ((Get-FileHash -LiteralPath $path).Hash -ne $expected) { throw "Hash mismatch for $file" }

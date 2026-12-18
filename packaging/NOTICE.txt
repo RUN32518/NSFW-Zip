@@ -7,9 +7,10 @@ NSFW-Zip @VERSION@ (x64)
 复制文件不能保证在另一台电脑或另一个 Windows 账户下解密密码。
 移动便携版前请在工具 → 选项中取消该版本的右键注册及文件关联。
 
-对应源代码和构建脚本随二进制发行物一起提供，文件名为
-NSFW-Zip-v@VERSION@-Source.zip。解压后参考 scripts/build-release.ps1。
-如只收到程序文件，可向提供该程序的分发者索取同版本源码包。
+本版本的源代码和构建脚本可从以下发布页下载。请在 Assets 中选择
+Source code (zip) 或 Source code (tar.gz)，解压后参阅 docs/Build.md。
+https://github.com/RUN32518/NSFW-Zip/releases/tag/v@VERSION@
+如无法下载，请向提供该程序的分发者索取同版本源码。
 
 See Guide.txt for usage. Project changes dated 2026-12-17 to 2026-12-18.
 NSFW-Zip is a modified version of 7-Zip 26.06.
@@ -21,8 +22,10 @@ Portable settings live in Config. Protected passwords may be unreadable on
 another computer or Windows account. Unregister portable shell integration
 and file associations before moving that copy.
 
-Corresponding source and build scripts are distributed alongside the binaries
-as NSFW-Zip-v@VERSION@-Source.zip. To rebuild the packages in PowerShell,
+For the corresponding source and build scripts, select Source code (zip) or
+Source code (tar.gz) under Assets on the release page for this version.
+https://github.com/RUN32518/NSFW-Zip/releases/tag/v@VERSION@
+To rebuild the packages in PowerShell,
 run .\scripts\build-release.ps1 -BinaryOnly from the extracted source root.
 Requires Windows x64, Visual Studio 2022 C++ Build Tools and the Windows SDK.
 The build script retrieves and verifies NSIS and the upstream language resources.

@@ -10,14 +10,15 @@ NSFW-Zip 保留 7-Zip 的文件管理器和压缩引擎，增加自动解压、�
 
 ## 安装和升级
 
-在同一版本的发行附件中选一个程序包。无需单独安装 7-Zip。
+在 [GitHub Releases](https://github.com/RUN32518/NSFW-Zip/releases) 中选择版本，下载以下两个程序包之一。无需单独安装 7-Zip。
 
 | 文件 | 用途 |
 | --- | --- |
-| `NSFW-Zip-v1.0.0-x64.exe` | 安装到当前账户。可选择右键集成及文件关联 |
-| `NSFW-Zip-v1.0.0-x64-Portable.zip` | 完整解压到可写目录，运行 `NSFW-Zip.exe` |
-| `NSFW-Zip-v1.0.0-Source.zip` | 对应源码、构建脚本和测试 |
-| `SHA256SUMS.txt` | 以上三个文件的 SHA-256 校验值 |
+| `NSFW-Zip-v<版本号>-x64.exe` | 安装到当前账户。可选择右键集成及文件关联 |
+| `NSFW-Zip-v<版本号>-x64-Portable.zip` | 完整解压到可写目录，运行 `NSFW-Zip.exe` |
+| `SHA256SUMS.txt` | 安装包和便携包的 SHA-256 校验值 |
+
+需要对应源码、构建脚本或测试时，在同一版本的 **Assets** 中选择 **Source code (zip)** 或 **Source code (tar.gz)**。GitHub 按发布标签自动生成这两份归档。仅 [v1.0.0](https://github.com/RUN32518/NSFW-Zip/releases/tag/v1.0.0) 额外提供独立源码包及其校验值。
 
 - 从 0.6.2 升级时，关闭程序后直接安装到原目录。如果提示文件占用，关闭使用扩展的资源管理器窗口后重试。
 - 首次安装默认启用右键集成，文件关联默认不勾选。可在「工具 → 选项 → 系统」修改关联。双击已关联的压缩包进入浏览窗口。
