@@ -4,3 +4,10 @@
 /.vs/
 *.user
 *.suo
+__pycache__/
+*.py[cod]
+/Config/
+Passwords.dat
+Settings.dat
+/Codecs/
+/Formats/
