@@ -45,7 +45,7 @@ def await_finish(p):
                 break
         time.sleep(.05)
     assert p.returncode==0,p.returncode
-def run_wizard(chinese,shell):
+def run_wizard(chinese,shell,upgrade=False):
     p=subprocess.Popen([setup])
     try:
         w=wait_for(p.pid,lambda w:get(w,1002) and get(w,1))
@@ -61,8 +61,15 @@ def run_wizard(chinese,shell):
         button(get(w,1))
         form={s:h for h,_,t,s in controls(w) if t=='Button' and s}
         kinds={s:h for s,h in form.items() if s.startswith('.')}
-        assert len(kinds)==40 and not any(checked(h) for h in kinds.values()),list(form)
+        assert len(kinds)==40,list(form)
+        selected={s for s,h in kinds.items() if checked(h)}
+        assert selected==({'.zip','.rar'} if upgrade else set()),selected
         menu=next(h for s,h in form.items() if 'NSFW-Zip' in s)
+        if upgrade:
+            assert checked(menu)==shell
+            click(w)
+            await_finish(p)
+            return
         assert checked(menu)
         if not shell:button(menu)
         button(form['全选' if chinese else 'Select all'])
@@ -122,6 +129,30 @@ def suite():
         assert (folder/'NSFW-ZipG.exe').is_file() and (lab/'Start'/'NSFW-Zip.lnk').is_file()
         assert all((folder/path.relative_to(lab/'desktop')).read_bytes()==path.read_bytes()
                    for path in (lab/'desktop').rglob('*') if path.is_file())
+        if i<2:
+            # Simulate the interrupted upgrade: new files and old uninstall metadata.
+            arp=r"Microsoft\Windows\CurrentVersion\Uninstall\NSFW-Zip"
+            version=read(arp,"DisplayVersion")
+            assert version and version in setup.name
+            write(arp,"0.6.0","DisplayVersion")
+            if i==0:
+                # A locked uninstaller must stop the upgrade before replacing any files.
+                notice=folder/'NOTICE.txt'
+                notice.write_bytes(b"previous version")
+                with (folder/'Uninstall.exe').open('rb'):
+                    assert subprocess.run([setup,'/S'],timeout=10).returncode!=0
+                assert notice.read_bytes()==b"previous version"
+                assert read(arp,"DisplayVersion")=="0.6.0"
+                print("PASS upgrade protection with an occupied uninstaller",flush=True)
+            run_wizard(chinese,i!=1,upgrade=True)
+            assert (folder/'NOTICE.txt').read_bytes()==(lab/'desktop/NOTICE.txt').read_bytes()
+            assert read(arp,"DisplayVersion")==version
+            assert read(arp,"InstallLocation")==str(folder)
+            assert read(arp,"UninstallString")=='"'+str(folder/'Uninstall.exe')+'"'
+            assert (read(server)==str(folder/'NSFW-ZipShell.dll'))==(i!=1)
+            assert read(classes+r"NSFW-Zip.zip","PreviousProgID")=="7-Zip.zip"
+            assert read(prefs,"Preference")=="seed" and passwords.read_bytes()==b"synthetic test marker"
+            print("PASS interactive upgrade with shell",i!=1,flush=True)
         if i==0:
             # Keep the DLL open without delete sharing. An unattended run must
             # fail before deleting settings or unregistering handlers.

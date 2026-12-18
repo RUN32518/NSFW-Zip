@@ -93,7 +93,12 @@ UninstPage custom un.Confirm un.ConfirmLeave
 !insertmacro Text OwnerError "The installation path does not match this uninstaller. No files were removed." "卸载程序与已登记的安装路径不一致。未删除任何文件。"
 !insertmacro Text NeedWindows "Requires 64-bit Windows 10 or later." "需要 64 位 Windows 10 或更高版本。"
 !insertmacro Text CloseApps "Close NSFW-Zip and any Explorer windows using the extension, then retry." "请关闭 NSFW-Zip 和正在使用右键扩展的资源管理器窗口，再重试。"
-!insertmacro Text OperationFailed "Check file permissions. All-user associations require administrator rights." "请检查文件权限。若曾设置所有用户的文件关联，请使用管理员权限卸载。"
+!insertmacro Text FilesFailed "Could not write the program files to $INSTDIR. Check available space and write access." "无法将程序文件写入 $INSTDIR。请检查磁盘可用空间和目录写入权限。"
+!insertmacro Text UninstallerFailed "Could not create $INSTDIR\Uninstall.exe. Check whether the file is in use or read-only." "无法创建 $INSTDIR\Uninstall.exe。请检查该文件是否被占用或设为只读。"
+!insertmacro Text RegistrationFailed "Could not save the installation information for this account." "无法为当前用户保存安装信息。"
+!insertmacro Text ShortcutFailed "Could not create the Start menu shortcuts for this account." "无法为当前用户创建开始菜单快捷方式。"
+!insertmacro Text IntegrationFailed "Could not update the context menu or file associations for this account." "无法为当前用户更新右键菜单或文件关联。"
+!insertmacro Text UninstallFailed "Check file permissions. All-user associations require administrator rights." "请检查文件权限。若曾设置所有用户的文件关联，请使用管理员权限卸载。"
 
 Function .onInit
   SetRegView 64
@@ -309,13 +314,16 @@ FunctionEnd
     System::Call 'kernel32::CloseHandle(p r0)'
   ${EndIf}
 !macroend
-!macro CheckLocks
+!macro CheckLocks installing
   retry:
   !insertmacro InUse "NSFW-Zip.exe"
   !insertmacro InUse "NSFW-ZipG.exe"
   !insertmacro InUse "NSFW-ZipShell.dll"
   !insertmacro InUse "7z.dll"
   !insertmacro InUse "7z.exe"
+  !if ${installing} == 1
+    !insertmacro InUse "Uninstall.exe"
+  !endif
   Goto free
   locked:
     MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "$(CloseApps)" /SD IDCANCEL IDRETRY retry
@@ -325,12 +333,17 @@ FunctionEnd
 
 Section "NSFW-Zip"
   Call CheckFolder
-  !insertmacro CheckLocks
+  !insertmacro CheckLocks 1
+  ; Missing optional registry values on the association page set the NSIS
+  ; error flag. Upgrades skip the empty-directory scan that normally resets it.
+  ClearErrors
   SetOutPath "$INSTDIR"
+  IfErrors files_failed
   SetOverwrite on
   File /r "${PAYLOAD}\*"
+  IfErrors files_failed
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  IfErrors failed
+  IfErrors uninstaller_failed
   WriteRegStr HKCU "${ARP}" "DisplayName" "NSFW-Zip ${VER} (x64)"
   WriteRegStr HKCU "${ARP}" "DisplayVersion" "${VER}"
   WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\NSFW-Zip.exe"
@@ -339,17 +352,20 @@ Section "NSFW-Zip"
   WriteRegStr HKCU "${ARP}" "Language" "$LANGUAGE"
   WriteRegDWORD HKCU "${ARP}" "NoModify" 1
   WriteRegDWORD HKCU "${ARP}" "NoRepair" 1
+  IfErrors registration_failed
   CreateDirectory "${START}"
   CreateShortcut "${START}\NSFW-Zip.lnk" "$INSTDIR\NSFW-Zip.exe"
   CreateShortcut "${START}\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
-  IfErrors failed
+  IfErrors shortcut_failed
   ReadRegStr $0 HKCU "${SETTINGS}" "Lang"
   ${If} $0 == ""
+    ClearErrors
     ${If} $LANGUAGE == ${LANG_SIMPCHINESE}
       WriteRegStr HKCU "${SETTINGS}" "Lang" "zh-cn"
     ${Else}
       WriteRegStr HKCU "${SETTINGS}" "Lang" "-"
     ${EndIf}
+    IfErrors registration_failed
   ${EndIf}
   ClearErrors
   ${If} $Integration == 1
@@ -367,8 +383,20 @@ Section "NSFW-Zip"
     System::Call 'shell32::SHChangeNotify(i 0x8000000,i 0,p 0,p 0)'
   !endif
   Goto done
+  files_failed:
+    MessageBox MB_ICONSTOP "$(FilesFailed)" /SD IDOK
+    Abort
+  uninstaller_failed:
+    MessageBox MB_ICONSTOP "$(UninstallerFailed)" /SD IDOK
+    Abort
+  registration_failed:
+    MessageBox MB_ICONSTOP "$(RegistrationFailed)" /SD IDOK
+    Abort
+  shortcut_failed:
+    MessageBox MB_ICONSTOP "$(ShortcutFailed)" /SD IDOK
+    Abort
   failed:
-    MessageBox MB_ICONSTOP "$(OperationFailed)" /SD IDOK
+    MessageBox MB_ICONSTOP "$(IntegrationFailed)" /SD IDOK
     Abort
   done:
 SectionEnd
@@ -416,7 +444,7 @@ Function un.ConfirmLeave
 FunctionEnd
 
 Section "Uninstall"
-  !insertmacro CheckLocks
+  !insertmacro CheckLocks 0
   !insertmacro Formats RestoreMachine
   !insertmacro UndoShell
   !insertmacro Formats Restore
@@ -448,7 +476,7 @@ Section "Uninstall"
   RMDir "$INSTDIR"
   Goto done
   failed:
-    MessageBox MB_ICONSTOP "$(OperationFailed)" /SD IDOK
+    MessageBox MB_ICONSTOP "$(UninstallFailed)" /SD IDOK
     Abort
   done:
 SectionEnd
