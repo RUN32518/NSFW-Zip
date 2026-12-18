@@ -72,9 +72,9 @@ struct Layout {
   }
 };
 inline UString Label(unsigned id,bool zh,const UString &target) {
-  const wchar_t *const cn[]={L"解压文件",L"解压到当前位置",L"解压到 ",L"智能解压",L"重命名解压",L"重命名解压(消除)",L"重命名解压(合并)",L"重命名解压(全部)",
+  const wchar_t *const cn[]={L"解压文件",L"解压到当前位置",L"解压到 ",L"自动解压",L"重命名解压",L"重命名解压(消除)",L"重命名解压(合并)",L"重命名解压(全部)",
     L"打开压缩包",L"打开压缩包 ▶",L"测试压缩包",L"添加到压缩包...",L"压缩并邮寄...",L"添加到 .7z",L"压缩为 .7z 并邮寄",L"添加到 .zip",L"压缩为 .zip 并邮寄",L"CRC SHA ▶",L"NSFW-Zip ▶"};
-  const wchar_t *const en[]={L"Extract files",L"Extract Here",L"Extract to ",L"Smart Extract",L"Extract and Rename",L"Extract and Rename (Collapse)",L"Extract and Rename (Flatten)",L"Extract and Rename (All Folders)",
+  const wchar_t *const en[]={L"Extract files",L"Extract Here",L"Extract to ",L"Auto Extract",L"Extract and Rename",L"Extract and Rename (Collapse)",L"Extract and Rename (Flatten)",L"Extract and Rename (All Folders)",
     L"Open archive",L"Open archive ▶",L"Test archive",L"Add to archive...",L"Compress and email...",L"Add to .7z",L"Email as .7z",L"Add to .zip",L"Email as .zip",L"CRC SHA ▶",L"NSFW-Zip ▶"};
 #ifdef NSFWZIP_PORTABLE
   if (id==Root) return UString(L"NSFW-Zip Portable ▶");

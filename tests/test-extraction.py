@@ -38,7 +38,7 @@ if isolated:
 def profile_key():
     return winreg.CreateKey(test_hive.value if isolated else winreg.HKEY_CURRENT_USER,r"Software\NSFW-Zip")
 
-MODES = ["--smart","--rename","--rename-collapse","--rename-merge","--rename-all"]
+MODES = ["--auto","--rename","--rename-collapse","--rename-merge","--rename-all"]
 print("Test output", OUT, flush=True)
 user = c.WinDLL("user32")
 enum = c.WINFUNCTYPE(c.c_int,c.c_void_p,c.c_void_p)
@@ -215,7 +215,7 @@ def filtering(key):
     meta={"__MACOSX/f":"a",".DS_Store":"b","THUMBS.DB":"c","trash/ehthumbs.db":"d","e/ehthumbs_vista.db":"e","desktop.ini":"f","ABC/001.jpg":"g"}
     target={"作品/"+k:v for k,v in meta.items()}
     test("T09",1,meta,{"作品/001.jpg":"g"})
-    test("T09-smart",0,meta,target)
+    test("T09-auto",0,meta,target)
     winreg.SetValueEx(key,"CleanMetadata",0,winreg.REG_DWORD,0)
     try: test("T09-off",1,meta,target)
     finally: winreg.SetValueEx(key,"CleanMetadata",0,winreg.REG_DWORD,1)
@@ -356,7 +356,7 @@ def failure_paths():
     _winapi.CreateJunction(str(outside),str(link))
     before=digest(archive.read_bytes())
     try:
-        code,shown=drive([APP/"NSFW-ZipG.exe","--smart",archive,"--output",dest],[])
+        code,shown=drive([APP/"NSFW-ZipG.exe","--auto",archive,"--output",dest],[])
         assert code!=0 and (outside/"x").read_bytes()==b"safe" and before==digest(archive.read_bytes())
         assert any("重解析点" in str(t) or "reparse" in str(t) for t in shown)
         records.append(dict(case="T18-junction",dialogs=shown,sourceSHA256=before,exitCode=code))
@@ -370,7 +370,7 @@ def failure_paths():
     writezip(first,[("first.txt","incoming")])
     writezip(last,[("last.txt","last")])
     (dest/"first.txt").write_bytes(b"existing")
-    code,shown=drive([APP/"NSFW-ZipG.exe","--smart",first,last,"--output",dest],[("skip",0)])
+    code,shown=drive([APP/"NSFW-ZipG.exe","--auto",first,last,"--output",dest],[("skip",0)])
     assert code!=0 and (dest/"first.txt").read_bytes()==b"existing" and (dest/"last.txt").read_bytes()==b"last"
     records.append(dict(case="T17-batch-skip",dialogs=shown,actual=tree(dest),exitCode=code))
     print("Batch skip PASS")

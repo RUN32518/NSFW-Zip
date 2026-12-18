@@ -103,7 +103,7 @@ def manager(w,pid):
 
 def exercise(case,files,actions,expected,dialog=False,success=True):
     dest=OUT/case
-    args=[gui,"x","-ad",*files] if dialog else [gui,"--smart",*files,"--output",dest]
+    args=[gui,"x","-ad",*files] if dialog else [gui,"--auto",*files,"--output",dest]
     p=subprocess.Popen(list(map(str,args)),cwd=OUT)
     end=time.monotonic()+10
     seen=[]

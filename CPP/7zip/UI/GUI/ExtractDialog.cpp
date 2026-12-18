@@ -244,7 +244,7 @@ bool CExtractDialog::OnInit()
   SetItemText(IDT_PLAN_MODE, zh ? L"解压方式：" : L"Extraction mode:");
   _mode.Attach(GetItem(IDC_PLAN_MODE));
   _mode.AddString(zh ? L"普通解压" : L"Normal Extract");
-  _mode.AddString(zh ? L"智能解压" : L"Smart Extract");
+  _mode.AddString(zh ? L"自动解压" : L"Auto Extract");
   _mode.AddString(zh ? L"重命名解压" : L"Extract and Rename");
   _mode.AddString(zh ? L"重命名解压(消除)" : L"Extract and Rename (Collapse)");
   _mode.AddString(zh ? L"重命名解压(合并)" : L"Extract and Rename (Flatten)");

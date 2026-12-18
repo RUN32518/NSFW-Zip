@@ -49,10 +49,10 @@ foreach ($flavor in "NSFW-Zip-x64","NSFW-Zip-x64-Portable") {
             if ($LASTEXITCODE -or !($detail -match 'LabCopy')) {throw 'Test archive method not verified'}
             & $cli t -tLab7z $zip | Out-Null
             if ($LASTEXITCODE) {throw 'External decoder test failed'}
-            $p=Start-Process -FilePath "$homeDir\NSFW-ZipG.exe" -ArgumentList "--smart $zip --output $type-out" -WindowStyle Hidden -WorkingDirectory $homeDir -PassThru
+            $p=Start-Process -FilePath "$homeDir\NSFW-ZipG.exe" -ArgumentList "--auto $zip --output $type-out" -WindowStyle Hidden -WorkingDirectory $homeDir -PassThru
             if (!$p.WaitForExit(10000)) {$p.Kill(); throw 'GUI plugin test timed out'}
             if ($p.ExitCode -or (Get-FileHash $infile).Hash -ne (Get-FileHash "$type-out\$infile").Hash) {throw 'GUI plugin output mismatch'}
-            Write-Host "PASS $flavor $type external method, format, smart extraction and SHA-256"
+            Write-Host "PASS $flavor $type external method, format, auto extraction and SHA-256"
         } finally {Pop-Location}
         Remove-Item -LiteralPath "$plugin\Lab.dll"
     }

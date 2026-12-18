@@ -358,11 +358,11 @@ struct Planner {
     const size_t top = tree[0].files.size() + tree[0].children.size();
     if (top == 0) Fail(Text(L"没有有效内容，已保留源文件。", L"No valid content. Source retained."),stem);
     const Mode mode = opt.PlanMode;
-    const bool direct = mode == Smart ? top == 1 :
+    const bool direct = mode == AutoExtract ? top == 1 :
         (!fileCount || (top == 1 && tree[0].children.empty()));
     const bool flatten = !direct && mode == Flatten;
     const bool all = !direct && mode == AllFolders;
-    if (!direct && mode != Smart && !flatten) {
+    if (!direct && mode != AutoExtract && !flatten) {
       while (tree[root].files.empty() && tree[root].children.size() == 1) {
         root = tree[root].children.begin()->second;
         if (mode != Collapse) break;

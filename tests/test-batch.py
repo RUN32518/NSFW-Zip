@@ -114,7 +114,7 @@ def editor(sample):
                 send(box,0x189,k,buf)
                 vals.append(buf.value)
             return vals
-        assert "智能解压" in labels() and not any("并删除" in s for s in labels())
+        assert "自动解压" in labels() and not any("并删除" in s for s in labels())
         commands=get(v,100)
         # The first checkbox independently toggles the regular extraction dialog.
         send(commands,0x201,1,8+(8<<16))
@@ -122,6 +122,7 @@ def editor(sample):
         assert "解压文件..." not in labels()
         on(6354)
         assert len([s for s in labels() if '并删除' in s])==8
+        assert "自动解压并删除" in labels()
         on(6350)
         assert labels()==[menu_title+' ▶']
         on(6354)
@@ -252,13 +253,13 @@ def outputs():
     d=fixture('nested')
     bad=d/'bad.tar.gz'
     bad.write_bytes(gzip.compress(b'not tar'))
-    execute(['--smart',bad,'--delete'],False)
+    execute(['--auto',bad,'--delete'],False)
     assert bad.exists()
     z=d/'outer.zip'
     inner=d/'original.zip'
     writezip(inner,[('1.txt','a')])
     writezip(z,[('inner.zip',inner.read_bytes())])
-    execute(['--smart',z,'--delete'])
+    execute(['--auto',z,'--delete'])
     assert not z.exists() and (d/'inner.zip').read_bytes()==inner.read_bytes() and not (d/'1.txt').exists()
     print('T29 nested/invalid PASS',flush=True)
     for action in ('skip','cancel','replace','auto'):
@@ -268,7 +269,7 @@ def outputs():
         out=d/'sample.txt'
         out.write_bytes(b'old')
         keep=action in ('skip','cancel')
-        execute(['--smart',z,'--delete'],not keep,[(action,0)])
+        execute(['--auto',z,'--delete'],not keep,[(action,0)])
         assert z.exists()==keep and out.read_bytes()==(b'new' if action=='replace' else b'old')
         print('T30',action,'PASS',flush=True)
     for kind in ('goodmeta','badmeta','onlymeta','badfile','readonly','blocked'):
@@ -337,7 +338,7 @@ def safety():
         with a.open('rb') as held:
             if released:threading.Timer(.45,held.close).start()
             t=time.monotonic()
-            result=execute(['--smart',a,b,'--delete'],released)
+            result=execute(['--auto',a,b,'--delete'],released)
             dt=time.monotonic()-t
         assert (not a.exists())==released and not b.exists()
         assert (d/'A.txt').exists() and (d/'B.txt').exists()
@@ -372,7 +373,7 @@ def safety():
 def password_and_dialog():
     for correct in (False,True):
         z=make('locked'+str(correct),'locked'+str(correct)+'.txt',pw=password.encode())
-        p=subprocess.Popen([g,'--smart',z,'--delete'],cwd=OUT)
+        p=subprocess.Popen([g,'--auto',z,'--delete'],cwd=OUT)
         prompts=0
         end=time.monotonic()+8
         try:
@@ -403,6 +404,9 @@ def password_and_dialog():
             w=wait_for(p.pid,lambda w:get(w,6366))
             assert bool(user.IsWindowEnabled(get(w,6366)))!=partial
             assert not send(get(w,6366),240,0,None) and send(get(w,104),0x147,0,None)==0
+            mode_name=c.create_unicode_buffer(256)
+            send(get(w,104),0x148,1,mode_name)
+            assert mode_name.value=="自动解压",mode_name.value
             click(w,2)
             p.wait(2)
         finally:
@@ -418,7 +422,7 @@ def integration():
     writezip(sample,[("abc/1.jpg","example")])
     initial=menu(sample)
     assert initial[0][1]==menu_title and not any("并删除" in s for _,s,_ in initial)
-    assert sum(int(l=="1" and ("重命名解压" in s or s=="智能解压")) for l,s,_ in initial)==5
+    assert sum(int(l=="1" and ("重命名解压" in s or s=="自动解压")) for l,s,_ in initial)==5
     editor(sample)
     import psutil
     shapes={}
@@ -458,6 +462,7 @@ def integration():
     winreg.SetValueEx(key,'Lang',0,1,"en")
     names=[s for _,s,_ in menu(sample)]
     assert "Extract and Rename (Flatten) and Delete" in names,names
+    assert {"Auto Extract", "Auto Extract and Delete"} <= set(names),names
     winreg.SetValueEx(key,'Lang',0,1,"zh-cn")
     for i,mode in enumerate(MODES):
         d=fixture('forward'+str(i))
@@ -484,11 +489,11 @@ def faults():
         d=fixture(n)
         z=d/'x.zip'
         writezip(z,[('foo','foo')])
-        result=execute(['--smart',z,'--delete'],False)
+        result=execute(['--auto',z,'--delete'],False)
         assert z.exists() and (d/'foo').exists()==(n=='no_bin')
         assert ('回收站不可用' if n=='no_bin' else '磁盘空间不足') in str(result)
         print(n,'PASS')
-    for i,mode in enumerate(['--smart','--rename','--here','--here','--to','--rename','--rename','--rename','--smart']):
+    for i,mode in enumerate(['--auto','--rename','--here','--here','--to','--rename','--rename','--rename','--auto']):
         if i==1:switch("OpenOutput",1)
         d=fixture('case'+str(i))
         z=d/'a.zip'

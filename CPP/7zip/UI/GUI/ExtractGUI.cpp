@@ -294,7 +294,7 @@ HRESULT ExtractGUI(
 #ifdef NSFWZIP_PLANNER
   if (options.PlanMode != NPlan::Ordinary)
   {
-    options.CleanMetadata = options.PlanMode != NPlan::Smart && ReadCleanMetadata();
+    options.CleanMetadata = options.PlanMode != NPlan::AutoExtract && ReadCleanMetadata();
     options.PathMode = NExtract::NPathMode::kFullPaths;
     options.OverwriteMode = NExtract::NOverwriteMode::kAsk;
     options.NtOptions.NtSecurity.Val = false;

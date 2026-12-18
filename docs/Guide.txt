@@ -8,13 +8,13 @@ NSFW-Zip 1.0.0  |  Windows x64
   在资源管理器中右键点压缩包，可直接从 NSFW-Zip 子菜单解压。
 
 假设「作品.zip」里只有「旧名\相册\01.jpg」
-  智能解压          旧名\相册\01.jpg
+  自动解压          旧名\相册\01.jpg
   重命名解压        作品\相册\01.jpg
   重命名解压(消除)  作品\01.jpg
   重命名解压(合并)  作品\01.jpg
   重命名解压(全部)  作品\作品 (1)\01.jpg
 
-  智能解压遇到多个顶层项目时增加同名目录。消除模式在目录分叉或
+  自动解压遇到多个顶层项目时增加同名目录。消除模式在目录分叉或
   出现文件时停止去层。合并模式将所有文件集中到同一目录，按路径
   从浅到深、名称自然顺序为重名文件编号。全部模式保留目录层次，
   同一压缩包中的子目录连续编号。磁盘上已有同名项目时会询问。
@@ -51,7 +51,7 @@ Open an archive at its root, select all items or none, then choose Extract.
 Partial selections use ordinary extraction. Quick actions are available in
 the NSFW-Zip context menu. Customize both levels in Tools > Options.
 
-Smart Extract keeps a single top-level item and groups multiple items in a
+Auto Extract keeps a single top-level item and groups multiple items in a
 folder named after the archive. Extract and Rename replaces the outer folder.
 Collapse removes a chain of single folders. Flatten gathers files in one
 folder and numbers duplicate names. All Folders preserves the tree and
