@@ -82,7 +82,15 @@ if (!$Lab) {
         (Get-FileHash $_.FullName).Hash.ToLowerInvariant()+'  '+$_.Name
     }
     [IO.File]::WriteAllLines("$artifacts\SHA256SUMS.txt",[string[]]$manifest,[Text.Encoding]::ASCII)
-    $output=if ($BinaryOnly) { "$root\dist\$base-local" } else { "$root\dist\$base" }
+    $releaseRoot = Join-Path $root 'dist'
+    if (!$BinaryOnly) {
+        $configured = git -C $root config --local --get nsfwzip.releaseRoot
+        if ($LASTEXITCODE -eq 0) {
+            if (![IO.Path]::IsPathFullyQualified($configured)) { throw 'nsfwzip.releaseRoot must be an absolute path' }
+            $releaseRoot = $configured
+        } elseif ($LASTEXITCODE -ne 1) { throw 'Cannot read nsfwzip.releaseRoot' }
+    }
+    $output = Join-Path $releaseRoot $(if ($BinaryOnly) { "$base-local" } else { $base })
     New-Item -ItemType Directory -Force -Path $output | Out-Null
     Copy-Item "$artifacts\*" -Destination $output -Force
     Write-Host "Local artifacts $output"

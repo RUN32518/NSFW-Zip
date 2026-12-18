@@ -14,6 +14,8 @@
 
 在干净的 Git 检出目录运行 `.\scripts\build-release.ps1`，生成安装包、便携包、对应源码 ZIP 与哈希清单。需要源码归档时先提交全部发行文件。`-ReuseBuild` 只用于代码、资源、工具链均未变化的已验证构建。程序源文件变化后请完整重编译。
 
+正式发行包默认写入 `dist\NSFW-Zip-v<版本号>`。可在当前仓库运行 `git config --local nsfwzip.releaseRoot "D:\Releases\NSFW-Zip"` 指定本机的发行目录，脚本会在其中为每个版本单独建一个文件夹。该设置不影响 `-BinaryOnly`、`-Lab` 或其他人的检出目录。运行 `git config --local --unset nsfwzip.releaseRoot` 可恢复默认路径。
+
 项目保留上游的 `26.06` 基线。桌面产品版本在 `C/NsfwZip.h`，引擎仍保留上游版本。GitHub 工作流仅限手动触发，构建后核验哈希和压缩往返，不自动发布。
 
 ## 验证
