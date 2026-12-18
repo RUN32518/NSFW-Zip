@@ -5,8 +5,10 @@ param()
 $ErrorActionPreference="Stop"
 $root=Split-Path -Parent $PSScriptRoot
 $before=$env:SANDBOX
+$priorIsolation=$env:NSFW_TEST_PORTABLE
 Push-Location $root
 try {
+    $env:NSFW_TEST_PORTABLE='0'
     $labId=[guid]::NewGuid().ToString('N')
     $work="$root\build\release-$labId"
     $reg="Software\NSFWZip-Test-$labId"
@@ -39,5 +41,6 @@ try {
         [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($reg,$false)
     }
     $env:SANDBOX=$before
+    $env:NSFW_TEST_PORTABLE=$priorIsolation
     Pop-Location
 }

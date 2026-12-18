@@ -1,0 +1,75 @@
+NSFW-Zip 1.0.0  |  Windows x64
+简体中文 · English below
+
+第一次使用
+  解开便携包的全部文件，或在安装后运行 NSFW-Zip.exe。
+  双击已关联的压缩包可以浏览内容。在根目录不选择任何项目或全选，
+  点「提取」并选择解压方式。只选择部分文件时使用普通提取。
+  在资源管理器中右键点压缩包，可直接从 NSFW-Zip 子菜单解压。
+
+假设「作品.zip」里只有「旧名\相册\01.jpg」
+  智能解压          旧名\相册\01.jpg
+  重命名解压        作品\相册\01.jpg
+  重命名解压(消除)  作品\01.jpg
+  重命名解压(合并)  作品\01.jpg
+  重命名解压(全部)  作品\作品 (1)\01.jpg
+
+  智能解压遇到多个顶层项目时增加同名目录。消除模式在目录分叉或
+  出现文件时停止去层。合并模式将所有文件集中到同一目录，按路径
+  从浅到深、名称自然顺序为重名文件编号。全部模式保留目录层次，
+  同一压缩包中的子目录连续编号。磁盘上已有同名项目时会询问。
+  四种重命名模式默认过滤常见系统元数据，开关在「工具 → 选项 → 设置」。
+  过滤后仅剩一个顶层散文件或只有空目录时，直接保留原结构。
+
+密码与编码
+  在「工具 → 选项 → 密码」打开密码管理器。可手动添加名称、密码和备注。
+  下拉框优先显示名称，未命名的记录会显示密码。管理器中密码明文可见。
+  需要时自行选择，可在一次批处理中复用。不会自动遍历已保存密码。
+  文件名乱码时在「编码」页启用预览，或手动指定文件名编码。
+  旧 ZIP 的密码编码单独选择。更改文件名编码不会修正密码编码。
+
+菜单与源文件
+  在「工具 → 选项 → 右键菜单」分别编辑一级菜单和二级菜单。
+  普通解压保留源包。「并删除」命令默认关闭。选择该命令或在本次
+  提取中明确勾选删除，才会在整包输出和可用校验成功后尝试删除。
+  部分提取、跳过、失败或缺卷时保留相应源包。批处理逐包判断。
+  全局删除方式默认为回收站。永久删除无法从回收站还原。
+  多个分卷不能保证一起删除。请检查异常报告中列出的剩余卷。
+  不含内容校验值的格式只能依据引擎结果和输出情况判断。
+
+升级与迁移
+  安装版请先关闭程序，再用原目录覆盖安装。安装与便携版配置独立。
+  便携版在 Config 下保存数据。移动前取消该副本的右键集成和文件关联。
+  密码由当前 Windows 用户保护，换账户或换电脑后可能无法读取。
+  7-Zip x64 格式和编解码器插件可分别放在程序目录的 Formats 和 Codecs
+  子目录中。只使用可信 DLL，关闭并重开程序。请勿替换配套的 7z.dll。
+
+English
+
+Run NSFW-Zip.exe after installation or extract the entire portable ZIP first.
+Open an archive at its root, select all items or none, then choose Extract.
+Partial selections use ordinary extraction. Quick actions are available in
+the NSFW-Zip context menu. Customize both levels in Tools > Options.
+
+Smart Extract keeps a single top-level item and groups multiple items in a
+folder named after the archive. Extract and Rename replaces the outer folder.
+Collapse removes a chain of single folders. Flatten gathers files in one
+folder and numbers duplicate names. All Folders preserves the tree and
+numbers renamed subfolders. The four rename modes filter common metadata
+by default. This can be disabled in Settings.
+
+Use Passwords to manage entries. Select a password manually when prompted.
+Unnamed entries show the password. The manager displays passwords in plain
+text. Filename encoding and legacy ZIP password encoding are separate.
+
+Ordinary extraction keeps the source. Delete variants are disabled by default.
+When requested, deletion requires complete output and successful available
+checks. Formats without content checksums rely on the engine and output.
+Skipped or failed archives are retained. Review errors for individual volumes.
+The default is the Recycle Bin. Permanent deletion cannot be undone there.
+
+Close the application and upgrade in place. Portable settings are stored in
+Config. Unregister the portable context menu and file associations before
+moving it. Protected passwords may not work on a different account or PC.
+Use trusted, compatible x64 plugins in Formats or Codecs beside the program.
+Restart the application. Keep the supplied 7z.dll.

@@ -1,0 +1,126 @@
+{
+  "system": "Windows-10-10.0.19045-SP0",
+  "locale": [
+    "Chinese (Simplified)_China",
+    "936"
+  ],
+  "python": "3.14.3 (tags/v3.14.3:323c59a, Feb  3 2026, 16:04:56) [MSC v.1944 64 bit (AMD64)]",
+  "zip": "zipfile DEFLATE 1, ASCII names, unencrypted",
+  "programs": {
+    "7-Zip 26.06": "7ef2f2df97f01dbd108b9a4c6d32e8ab983f367640c822824022c6382dc4df1b",
+    "NSFW-Zip": "0953f2dc5b9a8c78f17119c674707f3a71c9dce18c1f5a390a5ac57c3b259002"
+  },
+  "samples": {
+    "large": {
+      "archives": 1,
+      "files": 1,
+      "bytes": 536870912,
+      "inputHash": "2a0eb0765ef98deb5b7ad48153045819a471949f2325628f87ef395aae08cdd8",
+      "outputHash": "30f29d00a5c43fea946c12ecaf781dc8b263a6e2b5bf698b6ebc480fdc1284db",
+      "runs": [
+        {
+          "seconds": 1.347,
+          "cpuSeconds": 1.328,
+          "peakWorkingSetMiB": 13.2,
+          "program": "7-Zip 26.06",
+          "verified": 1
+        },
+        {
+          "seconds": 1.362,
+          "cpuSeconds": 1.312,
+          "peakWorkingSetMiB": 14.2,
+          "program": "NSFW-Zip",
+          "verified": 1
+        },
+        {
+          "seconds": 1.246,
+          "cpuSeconds": 1.266,
+          "peakWorkingSetMiB": 14.2,
+          "program": "NSFW-Zip",
+          "verified": 1
+        },
+        {
+          "seconds": 1.289,
+          "cpuSeconds": 1.297,
+          "peakWorkingSetMiB": 13.2,
+          "program": "7-Zip 26.06",
+          "verified": 1
+        }
+      ]
+    },
+    "small": {
+      "archives": 1,
+      "files": 20000,
+      "bytes": 20480000,
+      "inputHash": "235ac79e5dd1c9330cca8f9b348a8dc9d800f390341800acbd23946ed23432fc",
+      "outputHash": "edf0fdf3f06f155ef8466be1a05764fc6569afb4745acc749583bf821567d20a",
+      "runs": [
+        {
+          "seconds": 5.295,
+          "cpuSeconds": 5.094,
+          "peakWorkingSetMiB": 16.5,
+          "program": "7-Zip 26.06",
+          "verified": 20000
+        },
+        {
+          "seconds": 5.471,
+          "cpuSeconds": 5.266,
+          "peakWorkingSetMiB": 17.7,
+          "program": "NSFW-Zip",
+          "verified": 20000
+        },
+        {
+          "seconds": 4.862,
+          "cpuSeconds": 4.672,
+          "peakWorkingSetMiB": 17.6,
+          "program": "NSFW-Zip",
+          "verified": 20000
+        },
+        {
+          "seconds": 4.802,
+          "cpuSeconds": 4.672,
+          "peakWorkingSetMiB": 16.3,
+          "program": "7-Zip 26.06",
+          "verified": 20000
+        }
+      ]
+    },
+    "batch": {
+      "archives": 300,
+      "files": 1200,
+      "bytes": 19660800,
+      "inputHash": "a679876c4b6c06a775ec1b106e9b354924dffc11ebbf6d0acf83337e99495060",
+      "outputHash": "99a7a11c0c535d4372220cbbeef8f185a5f4d25c0f618762f3e2b2d8dd0e2c45",
+      "runs": [
+        {
+          "seconds": 0.477,
+          "cpuSeconds": 0.5,
+          "peakWorkingSetMiB": 13.4,
+          "program": "7-Zip 26.06",
+          "verified": 1200
+        },
+        {
+          "seconds": 0.499,
+          "cpuSeconds": 0.5,
+          "peakWorkingSetMiB": 14.5,
+          "program": "NSFW-Zip",
+          "verified": 1200
+        },
+        {
+          "seconds": 0.477,
+          "cpuSeconds": 0.453,
+          "peakWorkingSetMiB": 14.4,
+          "program": "NSFW-Zip",
+          "verified": 1200
+        },
+        {
+          "seconds": 0.463,
+          "cpuSeconds": 0.422,
+          "peakWorkingSetMiB": 13.2,
+          "program": "7-Zip 26.06",
+          "verified": 1200
+        }
+      ]
+    }
+  }
+}

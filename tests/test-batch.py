@@ -6,9 +6,10 @@ import runpy,os,threading
 from pathlib import Path
 globals().update({k:v for k,v in runpy.run_path(str(Path(__file__).with_name("test-credentials.py"))).items() if not k.startswith('__')})
 g=APP/'NSFW-ZipG.exe'
-probe=ROOT/'build/shell-layout.exe'
+probe=ROOT/'build'/('shell-layout-portable.exe' if isolated else 'shell-layout.exe')
+menu_title='NSFW-Zip Portable' if isolated else 'NSFW-Zip'
 shell=APP/'NSFW-ZipShell.dll'
-key=winreg.CreateKey(winreg.HKEY_CURRENT_USER,r'Software\NSFW-Zip')
+key=profile_key()
 fm=winreg.CreateKey(key,'FM')
 ex=winreg.CreateKey(key,'Extraction')
 def snapshot(k):
@@ -122,13 +123,13 @@ def editor(sample):
         on(6354)
         assert len([s for s in labels() if '并删除' in s])==8
         on(6350)
-        assert labels()==['NSFW-Zip ▶']
+        assert labels()==[menu_title+' ▶']
         on(6354)
-        assert labels()[0]=='NSFW-Zip ▶'
+        assert labels()[0]==menu_title+' ▶'
         on(6357)
         on(6356)
         on(6357)
-        assert labels()[1]=='NSFW-Zip ▶'
+        assert labels()[1]==menu_title+' ▶'
         on(6358)
         assert labels()[2].startswith('─')
         on(6359)
@@ -138,11 +139,11 @@ def editor(sample):
         on(6351)
         assert labels()[0].startswith('打开')
         on(6350)
-        assert labels()[1]=='NSFW-Zip ▶'
+        assert labels()[1]==menu_title+' ▶'
         assert send(sheet,0x400+110,0,None)
         time.sleep(.1)
         both=menu(sample)
-        assert both[0][2]=="NSFWZipOpen" and both[1][1]=='NSFW-Zip' and both[2][1]=='--',both
+        assert both[0][2]=="NSFWZipOpen" and both[1][1]==menu_title and both[2][1]=='--',both
         for l in ('0','1'):
             assert len([a for a,b,vv in both if a==l and '并删除' in b])==8
         on(6351)
@@ -150,7 +151,7 @@ def editor(sample):
         assert all(s.startswith('─') for s in labels())
         assert send(sheet,0x400+110,0,None)
         m=menu(sample)
-        assert not any(x[1]=='NSFW-Zip' for x in m)
+        assert not any(x[1]==menu_title for x in m)
         on(6354)
     finally: finish(p,main,sheet,False)
     assert menu(sample)==m
@@ -416,7 +417,7 @@ def integration():
     sample=OUT/"example.zip"
     writezip(sample,[("abc/1.jpg","example")])
     initial=menu(sample)
-    assert initial[0][1]=="NSFW-Zip" and not any("并删除" in s for _,s,_ in initial)
+    assert initial[0][1]==menu_title and not any("并删除" in s for _,s,_ in initial)
     assert sum(int(l=="1" and ("重命名解压" in s or s=="智能解压")) for l,s,_ in initial)==5
     editor(sample)
     import psutil

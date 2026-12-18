@@ -1,5 +1,6 @@
 NSFW-Zip @VERSION@ (x64)
 
+使用说明见 Guide.txt。项目修改日期为 2026-12-17 至 2026-12-18。
 本程序基于 Igor Pavlov 的 7-Zip 26.06 修改。主要修改包括独立桌面标识、
 智能和重命名解压、编码、密码管理器、右键集成、批量处理和安装方式。
 安装版和便携版使用不同的设置与密码文件。便携版将设置保存在 Config 文件夹。
@@ -10,6 +11,7 @@ NSFW-Zip @VERSION@ (x64)
 NSFW-Zip-v@VERSION@-Source.zip。解压后参考 scripts/build-release.ps1。
 如只收到程序文件，可向提供该程序的分发者索取同版本源码包。
 
+See Guide.txt for usage. Project changes dated 2026-12-17 to 2026-12-18.
 NSFW-Zip is a modified version of 7-Zip 26.06.
 7-Zip Copyright (C) 1999-2026 Igor Pavlov.
 Modifications include independent desktop integration, extraction layouts,

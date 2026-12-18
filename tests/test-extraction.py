@@ -19,6 +19,25 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APP = Path(os.environ.get("NSFW_APP", ROOT / "dist/NSFW-Zip-x64"))
 OUT = Path(tempfile.mkdtemp(prefix="plan-",dir=ROOT / "build"))
+# In isolated runs exercise the shipping portable binaries with a fresh hive.
+# Do not share menu, deletion or password settings with a running desktop copy.
+isolated = os.environ.get("NSFW_TEST_PORTABLE")=="1"
+if isolated:
+    import shutil
+    base=ROOT/"dist/NSFW-Zip-x64-Portable"
+    if APP == ROOT/"dist/NSFW-Zip-x64":
+        APP=base
+    if (APP/"NSFW-Zip.exe").read_bytes()!=(base/"NSFW-Zip.exe").read_bytes():
+        raise RuntimeError("Expected portable build")
+    APP=Path(shutil.copytree(APP, OUT/"app", ignore=shutil.ignore_patterns("Config")))
+    config=APP/"Config"
+    config.mkdir()
+    test_hive=c.c_void_p()
+    rc=c.windll.advapi32.RegLoadAppKeyW(str(config/"Settings.dat"),c.byref(test_hive),winreg.KEY_ALL_ACCESS,0,0)
+    if rc: raise c.WinError(rc)
+def profile_key():
+    return winreg.CreateKey(test_hive.value if isolated else winreg.HKEY_CURRENT_USER,r"Software\NSFW-Zip")
+
 MODES = ["--smart","--rename","--rename-collapse","--rename-merge","--rename-all"]
 print("Test output", OUT, flush=True)
 user = c.WinDLL("user32")
@@ -357,7 +376,7 @@ def failure_paths():
     print("Batch skip PASS")
 
 def run():
-    key=winreg.CreateKey(winreg.HKEY_CURRENT_USER,r"Software\NSFW-Zip")
+    key=profile_key()
     extract=winreg.CreateKey(key,"Extraction")
     values={n:(v,t) for n,v,t in (winreg.EnumValue(extract,i) for i in range(winreg.QueryInfoKey(extract)[1]))}
     try: old=winreg.QueryValueEx(key,"CleanMetadata")

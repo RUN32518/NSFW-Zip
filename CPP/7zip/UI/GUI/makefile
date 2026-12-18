@@ -1,3 +1,4 @@
+# Modified by the NSFW-Zip project on 2026-12-17, 2026-12-18.
 PROG = NSFW-ZipG.exe
 CFLAGS = $(CFLAGS) \
   -DNSFWZIP_PLANNER -utf-8 \

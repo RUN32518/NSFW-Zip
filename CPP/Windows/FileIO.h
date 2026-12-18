@@ -1,3 +1,4 @@
+// Modified by the NSFW-Zip project on 2026-12-17, 2026-12-18.
 // Windows/FileIO.h
 
 #ifndef ZIP7_INC_WINDOWS_FILE_IO_H

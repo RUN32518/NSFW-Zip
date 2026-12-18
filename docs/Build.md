@@ -1,0 +1,58 @@
+# 构建和测试 NSFW-Zip
+
+## 从源码包构建
+
+在 Windows x64 上安装 Visual Studio 2022 C++ Build Tools（含 MSVC x64 和 Windows SDK）与 PowerShell 7。将源码包完整解压到较短的可写路径，在包含 `C`、`CPP`、`scripts` 的根目录运行。
+
+```powershell
+.\scripts\build-release.ps1 -BinaryOnly
+```
+
+脚本建立独立的安装版和便携版源码副本，分别调用上游 NMAKE 工程。初次构建需要联网取得 7-Zip 26.06 语言与帮助资源、NSIS 3.13，脚本校验下载文件的 SHA-256。已有校验通过的 `build\7z2606-x64.exe` 和 `build\nsis-3.13.zip` 时可复用本地文件。结果位于 `dist\NSFW-Zip-v1.0.0-local`。
+
+## 从 Git 构建发行包
+
+在干净的 Git 检出目录运行 `.\scripts\build-release.ps1`，生成安装包、便携包、对应源码 ZIP 与哈希清单。需要源码归档时先提交全部发行文件。`-ReuseBuild` 只用于代码、资源、工具链均未变化的已验证构建。程序源文件变化后请完整重编译。
+
+项目保留上游的 `26.06` 基线。桌面产品版本在 `C/NsfwZip.h`，引擎仍保留上游版本。GitHub 工作流仅限手动触发，构建后核验哈希和压缩往返，不自动发布。
+
+## 验证
+
+GUI 测试需要交互式 Windows 会话。建议使用独立测试账户，先关闭正在运行的副本。工作目录与合成数据在 `build`。大规模性能测试需要额外磁盘空间。首次使用 Python 3.14 x64 时在仓库根目录准备依赖。
+
+```powershell
+python -m pip install --target build\fixtures-lib pyzipper==0.4.0 py7zr==1.1.4 psutil
+$pkg = (Invoke-RestMethod 'https://pypi.org/pypi/rarfile/4.2/json').urls | Where-Object packagetype -eq sdist
+Invoke-WebRequest -Uri $pkg.url -OutFile build\rarfile-4.2.tar.gz
+```
+
+先运行一次完整构建。以下命令用新复制的便携程序及独立的配置文件验证解压、密码、删除、菜单与故障处理。遇到失败应停下并检查输出。未提供 RAR 样本时需单独记录跳过项。
+
+```powershell
+$env:NSFW_TEST_PORTABLE = '1'
+try {
+    foreach ($test in 'extraction','credentials','encrypted-output') {
+        python -X utf8 "tests/test-$test.py"
+        if ($LASTEXITCODE) { throw "$test failed" }
+    }
+} finally {
+    Remove-Item Env:NSFW_TEST_PORTABLE -ErrorAction SilentlyContinue
+}
+.\scripts\test-batch.ps1 -Portable
+.\scripts\test-batch.ps1 -Portable -Faults
+```
+
+故障测试仅改动副本。模拟磁盘空间不足、第二卷删除失败和回收站不可用。不要将故障构建用于日常文件。未指定便携模式的传统脚本会写入当前用户的测试设置，包括永久删除选项，只应在独立账户使用。
+
+完整 Git 仓库可从原版标签建立对照程序。桌面测试会打开中英文窗口并临时切换设置。安装测试将卸载记录、关联、开始菜单及密码样本重定向到隔离位置。测试中的安装程序仅用于该测试目录。
+
+```powershell
+.\scripts\build-baseline.ps1 -WithResources
+.\scripts\test-baseline.ps1
+.\scripts\test-release.ps1
+.\scripts\test-desktop.ps1
+.\scripts\test-desktop.ps1 -Original .\dist\7zip-26.06-x64
+python -X utf8 tests/benchmark-release.py
+```
+
+插件测试另需 [上游 26.06 源码归档](https://github.com/ip7z/7zip/releases/tag/26.06) 中的 `7z2606-src.7z`，放在 `build` 后执行 `.\scripts\test-plugins.ps1`。脚本先验证固定哈希，再在临时目录编译测试格式及方法，测试插件不会打入发行包。

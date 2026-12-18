@@ -1,3 +1,4 @@
+// Modified by the NSFW-Zip project on 2026-12-17, 2026-12-18.
 // PasswordDialog.h
 
 #ifndef ZIP7_INC_PASSWORD_DIALOG_H

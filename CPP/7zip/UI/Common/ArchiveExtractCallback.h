@@ -1,3 +1,4 @@
+// Modified by the NSFW-Zip project on 2026-12-17, 2026-12-18.
 // ArchiveExtractCallback.h
 
 #ifndef ZIP7_INC_ARCHIVE_EXTRACT_CALLBACK_H

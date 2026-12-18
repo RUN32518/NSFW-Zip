@@ -1,3 +1,4 @@
+// Modified by the NSFW-Zip project on 2026-12-17, 2026-12-18.
 #include "../../../../C/NsfwZip.h"
 #include "../../MyVersionInfo.rc"
 #include "../../GuiCommon.rc"

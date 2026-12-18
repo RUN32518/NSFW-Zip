@@ -1,3 +1,4 @@
+// Modified by the NSFW-Zip project on 2026-12-18.
 #define IDS_CONTEXT_FOLDER              2320
 #define IDS_CONTEXT_ARCHIVE             2321
 #define IDS_CONTEXT_OPEN                2322

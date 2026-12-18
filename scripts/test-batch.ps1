@@ -1,7 +1,7 @@
 # Run after build-desktop.ps1 in a test account with NSFW-Zip closed.
 # Faults builds a separate GUI in build/. Never patch the distribution.
 [CmdletBinding()]
-param([switch]$Faults, [string]$VisualStudioPath)
+param([switch]$Faults, [switch]$Portable, [string]$VisualStudioPath)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (!$VisualStudioPath) {
@@ -10,11 +10,21 @@ if (!$VisualStudioPath) {
 }
 $vars = Join-Path $VisualStudioPath 'VC\Auxiliary\Build\vcvars64.bat'
 $previous = $env:NSFW_APP
+$priorIsolation = $env:NSFW_TEST_PORTABLE
+$priorCL = $env:CL
 Push-Location $root
 try {
     $env:NSFW_APP = "$root\dist\NSFW-Zip-x64"
+    $env:NSFW_TEST_PORTABLE = '0'
+    $probe = 'shell-layout'
+    if ($Portable) {
+        $env:NSFW_TEST_PORTABLE = '1'
+        $env:NSFW_APP += '-Portable'
+        $env:CL = "$priorCL /DNSFWZIP_PORTABLE"
+        $probe += '-portable'
+    }
     if (!$Faults) {
-        & $env:ComSpec /d /c ('call "' + $vars + '" && cl /nologo /EHsc /utf-8 /Fo:build\shell-layout.obj /Fe:build\shell-layout.exe tests\shell-layout.cpp shell32.lib user32.lib ole32.lib uuid.lib')
+        & $env:ComSpec /d /c ('call "' + $vars + '" && cl /nologo /EHsc /utf-8 /Fo:build\'+$probe+'.obj /Fe:build\'+$probe+'.exe tests\shell-layout.cpp shell32.lib user32.lib ole32.lib uuid.lib')
         if ($LASTEXITCODE) { throw 'Shell probe compilation failed' }
         python -X utf8 tests/test-batch.py
     } else {
@@ -63,5 +73,7 @@ try {
     if ($LASTEXITCODE) { throw 'Batch tests failed' }
 } finally {
     $env:NSFW_APP = $previous
+    $env:NSFW_TEST_PORTABLE = $priorIsolation
+    $env:CL = $priorCL
     Pop-Location
 }

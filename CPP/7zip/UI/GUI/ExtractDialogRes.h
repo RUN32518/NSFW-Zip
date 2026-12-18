@@ -1,3 +1,4 @@
+// Modified by the NSFW-Zip project on 2026-12-17, 2026-12-18.
 #define IDD_EXTRACT     3400
 #define IDD_EXTRACT_2  13400
 

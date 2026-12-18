@@ -1,3 +1,4 @@
+// Modified by the NSFW-Zip project on 2026-12-17, 2026-12-18.
 // Extract.h
 
 #ifndef ZIP7_INC_EXTRACT_H

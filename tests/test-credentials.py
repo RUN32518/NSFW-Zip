@@ -6,7 +6,7 @@ globals().update({k:v for k,v in runpy.run_path(str(__import__("pathlib").Path(_
 sys.path.insert(0,str(ROOT/"build/fixtures-lib"))
 import pyzipper
 import py7zr
-vault=Path(os.environ["LOCALAPPDATA"])/"NSFW-Zip/Passwords.dat"
+vault=config/"Passwords.dat" if isolated else Path(os.environ["LOCALAPPDATA"])/"NSFW-Zip/Passwords.dat"
 gui=APP/"NSFW-ZipG.exe"
 password="  中文！"+secrets.token_hex(6)+" "
 other="テスト"+secrets.token_hex(6)
@@ -317,7 +317,7 @@ def suite(key):
 
 if __name__=="__main__":
     if vault.exists(): raise RuntimeError("Use a test account with no existing vault")
-    key=winreg.CreateKey(winreg.HKEY_CURRENT_USER,r"Software\NSFW-Zip")
+    key=profile_key()
     ex=winreg.CreateKey(key,"Extraction")
     fm=winreg.CreateKey(key,"FM")
     saved={}

@@ -37,6 +37,7 @@ foreach ($flavor in 'desktop','portable') {
         Copy-Item -LiteralPath $src -Destination "$dest\$file"
     }
     if ((Get-Item "$dest\NSFW-Zip.exe").VersionInfo.ProductVersion -ne $ver) { throw "Rebuild $flavor" }
+    Copy-Item -LiteralPath "$root\docs\Guide.txt" -Destination "$dest\Guide.txt"
     $notice=(Get-Content "$root\packaging\NOTICE.txt" -Raw -Encoding UTF8).Replace('@VERSION@',$ver)
     [IO.File]::WriteAllText("$dest\NOTICE.txt",$notice,$utf8)
 }
@@ -53,7 +54,7 @@ for ($i=0; $i -lt $exts.Count; $i++) {
 }
 $lines+='!macroend'
 [IO.File]::WriteAllLines("$work\formats.nsh",[string[]]$lines,$utf8)
-$delete=foreach ($file in ($files+@('NOTICE.txt','NSIS-COPYING.txt'))) {
+$delete=foreach ($file in ($files+@('NOTICE.txt','NSIS-COPYING.txt','Guide.txt'))) {
     'IfFileExists "$INSTDIR\'+$file+'" 0 +2'
     'Delete "$INSTDIR\'+$file+'"'
 }
@@ -71,10 +72,10 @@ Write-Host "Formats $($exts.Count)"
 if ($Lab) { [IO.File]::WriteAllText("$work\LAB",$token) }
 if (!$Lab) {
     if (!$BinaryOnly) {
-        $status=git -C $root status --porcelain -- C CPP Asm DOC scripts tests packaging
+        $status=git -C $root status --porcelain -- C CPP Asm DOC scripts tests packaging docs README.md .gitattributes .gitignore
         if ($LASTEXITCODE -or $status) { throw 'Commit release sources before archiving' }
         $source="$artifacts\$base-Source.zip"
-        git -C $root archive --format=zip "--prefix=$base-Source/" "--output=$source" HEAD -- Asm C CPP DOC scripts tests packaging README.md .gitattributes .gitignore
+        git -C $root archive --format=zip "--prefix=$base-Source/" "--output=$source" HEAD -- Asm C CPP DOC scripts tests packaging docs README.md .gitattributes .gitignore
         if ($LASTEXITCODE) { throw 'Source archive failed' }
     }
     $manifest=Get-ChildItem $artifacts -File | Sort-Object Name | ForEach-Object {
