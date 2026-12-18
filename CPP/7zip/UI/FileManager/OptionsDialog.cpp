@@ -42,8 +42,8 @@ class CDesktopPage: public NControl::CPropertyPage
     }
     else
     {
-      SetItemText(IDT_FILE_CP,Tr(L"文件名编码",L"Filename encoding"));
-      SetItemText(IDT_PASSWORD_CP,Tr(L"ZIP 密码编码",L"ZIP password encoding"));
+      SetItemText(IDT_FILE_CP,Tr(L"文件名编码：",L"Filename encoding:"));
+      SetItemText(IDT_PASSWORD_CP,Tr(L"ZIP 密码编码：",L"ZIP password encoding:"));
       SetItemText(IDC_PREVIEW,Tr(L"无法准确判断编码时显示文件名预览",L"Preview filenames when detection is uncertain"));
       FillCP(GetItem(IDC_FILE_CP),false,Read(L"FileCP"));
       FillCP(GetItem(IDC_PASSWORD_CP),true,Read(L"PasswordCP"));

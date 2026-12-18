@@ -40,12 +40,19 @@ bool CPasswordDialog::OnInit()
   _passwordEdit.Attach(EditOf(box));
   FillPasswords(box);
   SetItemText(IDC_VAULT,Tr(L"密码管理器...",L"Password Manager..."));
-  SetItemText(IDT_PASSWORD_CP,Tr(L"密码编码",L"Password encoding"));
+  SetItemText(IDT_PASSWORD_CP,Tr(L"密码编码：",L"Password encoding:"));
   SetItemText(IDC_REUSE,Tr(L"将此密码用于本次剩余压缩包",L"Reuse for remaining archives"));
   SetItemText(IDC_SKIP_ARCHIVE,Tr(L"跳过",L"Skip"));
   SetItemText(IDT_ARCHIVE,retryMessage.IsEmpty()?archive:retryMessage+L"\r\n"+archive);
   ShowItem_Bool(IDC_REUSE,batch);
   ShowItem_Bool(IDC_SKIP_ARCHIVE,allowSkip);
+  if (!allowSkip) {
+    RECT r;
+    ::GetWindowRect(GetItem(IDC_SKIP_ARCHIVE), &r);
+    ::MapWindowPoints(NULL, *this, (POINT *)&r, 2);
+    ::SetWindowPos(GetItem(IDOK), NULL, r.left, r.top, 0, 0,
+        SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+  }
   ShowItem_Bool(IDT_PASSWORD_CP,zip);
   ShowItem_Bool(IDC_PASSWORD_CP,zip);
   FillCP(GetItem(IDC_PASSWORD_CP),true,passwordCP);

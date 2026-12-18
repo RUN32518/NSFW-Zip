@@ -176,7 +176,11 @@ bool CSystemPage::OnInit()
 
   _listView.SetImageList(_imageList, LVSIL_SMALL);
 
-  _listView.InsertColumn(0, LangString(IDS_PROP_FILE_TYPE), 80);
+  RECT area;
+  ::GetClientRect(GetItem(IDL_SYSTEM_ASSOCIATE), &area);
+  const int usable = area.right - ::GetSystemMetrics(SM_CXVSCROLL);
+  const int typeWidth = usable / 5;
+  _listView.InsertColumn(0, LangString(IDS_PROP_FILE_TYPE), typeWidth);
 
   UString s;
 
@@ -211,7 +215,7 @@ bool CSystemPage::OnInit()
 
   LV_COLUMNW ci;
   ci.mask = LVCF_TEXT | LVCF_FMT | LVCF_WIDTH | LVCF_SUBITEM;
-  ci.cx = 152;
+  ci.cx = (usable - typeWidth) / NUM_EXT_GROUPS;
   ci.fmt = LVCFMT_CENTER;
   ci.pszText = s.Ptr_non_const();
   ci.iSubItem = 1;
@@ -223,6 +227,18 @@ bool CSystemPage::OnInit()
     ci.pszText = s.Ptr_non_const();
     ci.iSubItem = 2;
     _listView.InsertColumn(2, &ci);
+    // Keep each scope button centered on its column, even with larger fonts.
+    RECT table;
+    ::GetWindowRect(GetItem(IDL_SYSTEM_ASSOCIATE), &table);
+    ::MapWindowPoints(NULL, *this, (POINT *)&table, 2);
+    for (int col=0; col<2; ++col) {
+      HWND button=GetItem(col==0 ? IDB_SYSTEM_CURRENT : IDB_SYSTEM_ALL);
+      RECT r;
+      ::GetWindowRect(button, &r);
+      ::MapWindowPoints(NULL, *this, (POINT *)&r, 2);
+      const int left=table.left + typeWidth + col*ci.cx + (ci.cx-(r.right-r.left))/2;
+      ::SetWindowPos(button,NULL,left,r.top,0,0,SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
   }
   #endif
 

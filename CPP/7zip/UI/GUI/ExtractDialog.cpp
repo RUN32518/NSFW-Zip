@@ -158,8 +158,8 @@ bool CExtractDialog::OnInit()
   _passwordControl.Attach(NDesk::EditOf(GetItem(IDE_EXTRACT_PASSWORD)));
   NDesk::FillPasswords(GetItem(IDE_EXTRACT_PASSWORD));
   SetItemText(IDC_VAULT,NDesk::Tr(L"管理...",L"Manage..."));
-  SetItemText(IDT_FILE_CP,NDesk::Tr(L"文件名编码",L"Filename encoding"));
-  SetItemText(IDT_PASSWORD_CP,NDesk::Tr(L"密码编码",L"Password encoding"));
+  SetItemText(IDT_FILE_CP,NDesk::Tr(L"文件名编码：",L"Filename encoding:"));
+  SetItemText(IDT_PASSWORD_CP,NDesk::Tr(L"密码编码：",L"Password encoding:"));
   NDesk::FillCP(GetItem(IDC_FILE_CP),false,NDesk::fileCP);
   NDesk::FillCP(GetItem(IDC_PASSWORD_CP),true,NDesk::passwordCP);
   ShowItem_Bool(IDC_PASSWORD_CP,ArcPath.IsEmpty() || NDesk::ZipPath(ArcPath));
@@ -240,7 +240,7 @@ bool CExtractDialog::OnInit()
   CheckButton(6366,CanDelete && DeleteSource);
   EnableItem(6366,CanDelete);
   EnableItem(IDC_PLAN_MODE,CanDelete);
-  SetItemText(IDT_PLAN_MODE, zh ? L"解压方式" : L"Extraction mode:");
+  SetItemText(IDT_PLAN_MODE, zh ? L"解压方式：" : L"Extraction mode:");
   _mode.Attach(GetItem(IDC_PLAN_MODE));
   _mode.AddString(zh ? L"普通解压" : L"Normal Extract");
   _mode.AddString(zh ? L"智能解压" : L"Smart Extract");

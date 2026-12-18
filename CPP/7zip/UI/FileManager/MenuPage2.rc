@@ -1,6 +1,8 @@
 #include "../GUI/ExtractDialogRes.h"
 
-#define y 96
+#define menuHalf 146
+#define menuRight (m + menuHalf + m)
+#define menuButton 69
 
 #define zoneX 100
 
@@ -14,18 +16,24 @@ BEGIN
   LTEXT    "Propagate Zone.Id stream:", IDT_SYSTEM_ZONE, m, m + 56, xc - zoneX, 8
   COMBOBOX  IDC_SYSTEM_ZONE, m + xc - zoneX, m + 56 - 2, zoneX, 50, MY_COMBO
 
-  CONTROL "Main Context Menu",6350,"Button",BS_AUTORADIOBUTTON|WS_GROUP|WS_TABSTOP,m,m+76,78,12
-  CONTROL "Submenu",6351,"Button",BS_AUTORADIOBUTTON|WS_TABSTOP,m+80,m+76,70,12
-  LTEXT "Preview",6352,m+154,m+77,142,10
-  CONTROL "Commands",IDL_SYSTEM_OPTIONS,"SysListView32",LVS_REPORT|LVS_SINGLESEL|LVS_NOCOLUMNHEADER|WS_BORDER|WS_TABSTOP|WS_GROUP,m,m+92,148,148
-  LISTBOX 6353,m+154,m+92,146,148,LBS_NOINTEGRALHEIGHT|LBS_NOTIFY|WS_TABSTOP|WS_BORDER|WS_VSCROLL
-  PUSHBUTTON "Select all",6354,m,m+246,70,14
-  PUSHBUTTON "Clear all",6355,m+76,m+246,70,14
-  PUSHBUTTON "Up",6356,m+154,m+246,70,14
-  PUSHBUTTON "Down",6357,m+230,m+246,70,14
-  PUSHBUTTON "Add separator",6358,m+154,m+264,70,14
-  PUSHBUTTON "Remove separator",6359,m+230,m+264,70,14
+  CONTROL "Main Context Menu", 6350, MY_AUTORADIOBUTTON_GROUP | WS_TABSTOP, m, m + 76, 86, 10
+  CONTROL "Submenu", 6351, MY_AUTORADIOBUTTON | WS_TABSTOP, m + 88, m + 76, menuHalf - 88, 10
+  LTEXT "Preview", 6352, menuRight, m + 77, menuHalf, 8
+  CONTROL "Commands", IDL_SYSTEM_OPTIONS, "SysListView32",
+      LVS_REPORT | LVS_SINGLESEL | LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP | WS_GROUP,
+      m, m + 90, menuHalf, 142
+  LISTBOX 6353, menuRight, m + 90, menuHalf, 142,
+      LBS_NOINTEGRALHEIGHT | LBS_NOTIFY | WS_TABSTOP | WS_BORDER | WS_VSCROLL | WS_HSCROLL
+  PUSHBUTTON "Select all",       6354, m,                          by2, menuButton, bys
+  PUSHBUTTON "Clear all",        6355, m + menuButton + m,         by2, menuButton, bys
+  PUSHBUTTON "Up",               6356, menuRight,                  by2, menuButton, bys
+  PUSHBUTTON "Down",             6357, menuRight + menuButton + m, by2, menuButton, bys
+  PUSHBUTTON "Add separator",    6358, menuRight,                  by,  menuButton, bys
+  PUSHBUTTON "Remove separator", 6359, menuRight + menuButton + m, by,  menuButton, bys
 END
+#undef menuHalf
+#undef menuRight
+#undef menuButton
 
 
 STRINGTABLE

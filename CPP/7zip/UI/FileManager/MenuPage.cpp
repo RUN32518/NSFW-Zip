@@ -53,6 +53,10 @@ void CMenuPage::LoadLevel()
     _listView.SetCheckState(i,_layout.levels[_level].Has(i));
   }
   _listView.SetColumnWidthAuto(0);
+  // Use the actual checkbox list row height, including the DPI-scaled state icon.
+  RECT row;
+  if (ListView_GetItemRect((HWND)_listView, 0, &row, LVIR_BOUNDS))
+    SendMessageW(GetItem(6353), LB_SETITEMHEIGHT, 0, row.bottom - row.top);
   _initMode=false;
   Preview();
 }
@@ -64,6 +68,7 @@ void CMenuPage::Preview(int select)
   const bool zh=g_LangID.IsEqualTo_Ascii_NoCase("zh-cn");
   const auto &v=_layout.levels[_level];
   int count=0;
+  int extent=0;
   bool separator=false;
   for (unsigned i=0;i<v.size;i++) {
     unsigned key=v.order[i];
@@ -77,9 +82,12 @@ void CMenuPage::Preview(int select)
     if (key==NLayout::Root && !_layout.levels[1].enabled) continue;
     separator=key==NLayout::Sep;
     UString s=NLayout::Label(key,zh,UString(zh?L"作品\\":L"Archive\\"));
+    const int width=ListView_GetStringWidth((HWND)_listView,s.Ptr());
+    if (width>extent) extent=width;
     SendMessageW(box,LB_ADDSTRING,0,(LPARAM)s.Ptr());
     SendMessageW(box,LB_SETITEMDATA,(WPARAM)count++,i);
   }
+  SendMessageW(box,LB_SETHORIZONTALEXTENT,(WPARAM)(extent+6),0);
   if (count>0) SendMessageW(box,LB_SETCURSEL,(WPARAM)(select<count?select:count-1),0);
 }
 

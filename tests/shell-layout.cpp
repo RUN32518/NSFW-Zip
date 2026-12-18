@@ -3,18 +3,59 @@
 #include <shlobj.h>
 #include <wrl/client.h>
 #include <string>
+#include <vector>
+#pragma comment(lib, "gdi32.lib")
 #include <cstdio>
 #include <fcntl.h>
 #include <io.h>
 #include "../C/NsfwZip.h"
 using Microsoft::WRL::ComPtr;
 #define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
+// Compare the actual menu pixels with the file manager's small application icon.
+static std::vector<DWORD> Pixels(HBITMAP bmp) {
+  BITMAP bm={};
+  if (!bmp || !GetObjectW(bmp, sizeof(bm), &bm) ||
+      bm.bmWidth!=GetSystemMetrics(SM_CXSMICON) ||
+      bm.bmHeight!=GetSystemMetrics(SM_CYSMICON)) return {};
+  BITMAPINFO bi={};
+  bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+  bi.bmiHeader.biWidth=bm.bmWidth;
+  bi.bmiHeader.biHeight=-bm.bmHeight;
+  bi.bmiHeader.biPlanes=1;
+  bi.bmiHeader.biBitCount=32;
+  std::vector<DWORD> pixels(bm.bmWidth*bm.bmHeight);
+  HDC dc=CreateCompatibleDC(nullptr);
+  if (GetDIBits(dc,bmp,0,bm.bmHeight,pixels.data(),&bi,DIB_RGB_COLORS)!=bm.bmHeight)
+    pixels.clear();
+  DeleteDC(dc);
+  return pixels;
+}
+
 int wmain(int argc,wchar_t **argv) {
   CHECK(argc>=3);
   _setmode(_fileno(stdout),_O_U8TEXT);
   CHECK(SUCCEEDED(CoInitialize(nullptr)));
   HMODULE lib=LoadLibraryW(argv[1]);
   CHECK(lib);
+  const bool logo=argc==4 && !wcscmp(argv[3],L"--check-logo");
+  std::vector<DWORD> expected;
+  if (logo) {
+    std::wstring path=argv[1];
+    path.resize(path.find_last_of(L"\\/")+1);
+    path+=L"NSFW-Zip.exe";
+    HMODULE app=LoadLibraryExW(path.c_str(),nullptr,LOAD_LIBRARY_AS_DATAFILE);
+    CHECK(app);
+    HICON icon=(HICON)LoadImageW(app,MAKEINTRESOURCEW(1),IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),0);
+    ICONINFO info={};
+    CHECK(icon && GetIconInfo(icon,&info));
+    expected=Pixels(info.hbmColor);
+    DeleteObject(info.hbmColor);
+    DeleteObject(info.hbmMask);
+    DestroyIcon(icon);
+    FreeLibrary(app);
+    CHECK(!expected.empty());
+  }
   auto get=reinterpret_cast<decltype(&DllGetClassObject)>(GetProcAddress(lib,"DllGetClassObject"));
   CLSID id;
   CHECK(SUCCEEDED(CLSIDFromString(NSFWZIP_WIDE(NSFWZIP_CLSID),&id)));
@@ -40,7 +81,7 @@ int wmain(int argc,wchar_t **argv) {
     for (int i=0;i<GetMenuItemCount(m);i++) {
       wchar_t name[512]={},verb[512]={};
       MENUITEMINFOW mi={sizeof(mi)};
-      mi.fMask=MIIM_ID|MIIM_SUBMENU|MIIM_FTYPE|MIIM_STRING;
+      mi.fMask=MIIM_ID|MIIM_SUBMENU|MIIM_FTYPE|MIIM_STRING|MIIM_CHECKMARKS;
       mi.dwTypeData=name;
       mi.cch=512;
       CHECK(GetMenuItemInfoW(m,i,TRUE,&mi));
@@ -51,6 +92,7 @@ int wmain(int argc,wchar_t **argv) {
         continue;
       }
       lastSeparator=false;
+      if (logo) CHECK(Pixels(mi.hbmpUnchecked)==expected);
       CHECK(mi.wID>0 && mi.wID<=HRESULT_CODE(hr));
       context->GetCommandString(mi.wID-1,GCS_VERBW,nullptr,(LPSTR)verb,512);
       wprintf(L"%d|%s|%s\n",level,name,verb);
@@ -58,7 +100,8 @@ int wmain(int argc,wchar_t **argv) {
       if (argc==4 && *verb && wcscmp(verb,argv[3])==0 && !mi.hSubMenu) action=(int)mi.wID-1;
     }
   }
-  if (argc==4) {
+  if (logo) CHECK(child && GetMenuItemCount(child)>0);
+  else if (argc==4) {
     CHECK(action>=0);
     CMINVOKECOMMANDINFO cmd={sizeof(cmd)};
     cmd.lpVerb=MAKEINTRESOURCEA(action);

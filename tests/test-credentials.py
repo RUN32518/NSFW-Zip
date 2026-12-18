@@ -134,6 +134,9 @@ def exercise(case,files,actions,expected,dialog=False,success=True):
                     box=get(w,120)
                     assert send(box,0x147,0,None)==-1 and not label(box)
                     if kind=="extract":
+                        # The destination below is complete, including on a fresh profile.
+                        if send(get(w,131),0xf0,0,None):
+                            send(get(w,131),0xf5,0,None)
                         send(get(w,100),0x14e,c.c_size_t(-1).value,None)
                         put(get(w,100),dest)
                         choose(w,6306,932)

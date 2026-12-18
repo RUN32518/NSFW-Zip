@@ -12,4 +12,7 @@
 
 #define IDS_SELECT_FILES                3015
 
-#define IDB_MENU_LOGO  190
+// Share the same icon resource number as the file manager.
+#ifndef IDI_ICON
+#define IDI_ICON 1
+#endif

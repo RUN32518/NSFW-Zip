@@ -7,11 +7,6 @@
 
 CAPTION "Settings"
 BEGIN
-  MY_CONTROL_CHECKBOX ("Open the output folder after successful extraction", 6360, m, 201, xc)
-  LTEXT "When source deletion is requested",6361,m,223,xc,10
-  COMBOBOX 6362,m,236,190,55,CBS_DROPDOWNLIST | WS_TABSTOP
-  MY_CONTROL_CHECKBOX ("Automatically remove system metadata files and folders",
-      IDX_SETTINGS_CLEAN_METADATA, m, 184, xc)
   MY_CONTROL_CHECKBOX ( "Show "".."" item",      IDX_SETTINGS_SHOW_DOTS,            m,  8, xc)
   MY_CONTROL_CHECKBOX ( "Show real file &icons", IDX_SETTINGS_SHOW_REAL_FILE_ICONS, m, 22, xc)
   MY_CONTROL_CHECKBOX ( "&Full row select",      IDX_SETTINGS_FULL_ROW,             m, 36, xc)
@@ -31,6 +26,12 @@ BEGIN
       IDC_SETTINGS_MEM_SPIN,
       "4", m + 30, spin_y, spin_x_size)
   LTEXT "GB", IDT_SETTINGS_MEM_GB, m + 30 + spin_x_size + 8, spin_y + 2, xc - m - 30 - spin_x_size - 8, 8
+
+  MY_CONTROL_CHECKBOX ("Automatically remove system metadata files and folders",
+      IDX_SETTINGS_CLEAN_METADATA, m, 180, xc)
+  MY_CONTROL_CHECKBOX ("Open the output folder after successful extraction", 6360, m, 194, xc)
+  LTEXT "When source deletion is requested:", 6361, m, 216, xc, 8
+  COMBOBOX 6362, m, 228, xc, 55, MY_COMBO
 
   // LTEXT     "Memory usage for Compressing:", IDT_COMPRESS_MEMORY, m, 140, xc, 8
   // COMBOBOX  IDC_SETTINGS_MEM, m , 152, g1xs, yc - 152, MY_COMBO

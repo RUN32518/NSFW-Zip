@@ -377,6 +377,24 @@ RESOLUTION
   pop-up menu  item in the wID member of the MENUITEMINFO structure.
 */
 
+// Load the small, two-row artwork from the same multiresolution icon
+// that supplies the application title bar. GetIconInfo returns owned bitmaps.
+static HBITMAP LoadMenuLogo()
+{
+  const HICON icon = (HICON)LoadImageW(g_hInstance, MAKEINTRESOURCEW(IDI_ICON),
+      IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+  if (!icon)
+    return NULL;
+  ICONINFO info = {};
+  const BOOL ok = GetIconInfo(icon, &info);
+  DestroyIcon(icon);
+  if (!ok)
+    return NULL;
+  if (info.hbmMask)
+    DeleteObject(info.hbmMask);
+  return info.hbmColor;
+}
+
 static void MyInsertMenu(CMenu &menu, unsigned pos, UINT id, const UString &s, HBITMAP bitmap)
 {
   if (!menu)
@@ -733,7 +751,7 @@ HRESULT CZipContextMenu::BuildLevel(HMENU hMenu, UINT indexMenu,
   {
     ODS("### 45")
     if (!_bitmap)
-      _bitmap = ::LoadBitmap(g_hInstance, MAKEINTRESOURCE(IDB_MENU_LOGO));
+      _bitmap = LoadMenuLogo();
     bitmap = _bitmap;
   }
 

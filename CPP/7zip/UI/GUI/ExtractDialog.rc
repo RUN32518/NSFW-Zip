@@ -51,17 +51,17 @@ BEGIN
 
   GROUPBOX  "Password", IDG_PASSWORD, g2x, m + 36, g2xs, GROUP_Y_SIZE
   COMBOBOX IDE_EXTRACT_PASSWORD, g2x2, m + 50, g2xs2, 120, CBS_DROPDOWN | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | CBS_AUTOHSCROLL | WS_TABSTOP | WS_VSCROLL
-  CONTROL   "Show Password", IDX_PASSWORD_SHOW, MY_CHECKBOX, g2x2, m + 72, 74, 10
-  PUSHBUTTON "Manage...",IDC_VAULT,g2x2+78,m+70,g2xs2-78,14
+  CONTROL   "Show Password", IDX_PASSWORD_SHOW, MY_CHECKBOX, g2x2, m + 72, g2xs2 - bxs - 2, 10
+  PUSHBUTTON "Manage...", IDC_VAULT, g2x2 + g2xs2 - bxs, m + 69, bxs, bys
 
 //  CONTROL   "Restore alternate data streams", IDX_EXTRACT_ALT_STREAMS, MY_CHECKBOX,
 //            g2x, m + 104, g2xs, 10
-  CONTROL "Delete source after successful extraction",6366,MY_CHECKBOX,m,m+167,g1xs+14,11
+  MY_CONTROL_CHECKBOX ("Delete source after successful extraction", 6366, m, m + 167, g1xs)
   CONTROL   "Restore file security", IDX_EXTRACT_NT_SECUR, MY_CHECKBOX,
             g2x, m + 167, g2xs, 10
-  LTEXT "Filename encoding",IDT_FILE_CP,g2x,m+101,g2xs,10
+  LTEXT "Filename encoding",IDT_FILE_CP, g2x, m + 101, g2xs, 8
   COMBOBOX IDC_FILE_CP,g2x,m+113,g2xs,110,MY_COMBO
-  LTEXT "Password encoding",IDT_PASSWORD_CP,g2x,m+136,g2xs,10
+  LTEXT "Password encoding",IDT_PASSWORD_CP, g2x, m + 136, g2xs, 8
   COMBOBOX IDC_PASSWORD_CP,g2x,m+148,g2xs,110,MY_COMBO
 
   DEFPUSHBUTTON  "OK",     IDOK,     bx3, by, bxs, bys, WS_GROUP

@@ -117,12 +117,13 @@ static INT_PTR CALLBACK VaultProc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
     SetWindowLongPtrW(h,DWLP_USER,lp);
     SetWindowTextW(h,Tr(L"NSFW-Zip - 密码管理器",L"NSFW-Zip - Password Manager"));
     HWND view=GetDlgItem(h,101);
-    ListView_SetExtendedListViewStyle(view,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES|LVS_EX_DOUBLEBUFFER);
+    ListView_SetExtendedListViewStyle(view,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER);
     RECT rc;GetClientRect(view,&rc);
     int id=111;
     for (auto s:{Tr(L"名称",L"Name"),Tr(L"密码",L"Password"),Tr(L"备注",L"Note")}) {
-      SetDlgItemTextW(h,id,s);
-      LVCOLUMNW col={};col.mask=LVCF_WIDTH|LVCF_TEXT;col.cx=(rc.right-20)/3;col.pszText=(LPWSTR)s;
+      const wstring caption = wstring(s) + Tr(L"：", L":");
+      SetDlgItemTextW(h,id,caption.c_str());
+      LVCOLUMNW col={};col.mask=LVCF_WIDTH|LVCF_TEXT;col.cx=(rc.right-GetSystemMetrics(SM_CXVSCROLL))/3;col.pszText=(LPWSTR)s;
       SendMessageW(view,LVM_INSERTCOLUMNW,id++-111,(LPARAM)&col);
     }
     id=105;

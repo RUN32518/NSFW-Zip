@@ -29,9 +29,28 @@ subprocess.run([target/"NSFW-Zip.exe","--rename",archive],timeout=8,check=True)
 assert (OUT/'plain/001.txt').read_text()=='ok' and archive.exists()
 assert (cfg/'Settings.dat').is_file() and not vault.exists()
 
+def bounds(v,item):
+    r=(c.c_long*4)()
+    assert user.GetWindowRect(get(v,item),c.byref(r))
+    return tuple(r)
+
 p,main,sheet=open_page(4)
 try:
     v=page(sheet,6362)
+    # Match native checkbox pitch and margins, allowing for DPI rounding.
+    a,b,x,y=(bounds(v,i) for i in (2501,2502,2510,6360))
+    assert abs((b[1]-a[1])-(y[1]-x[1]))<=1
+    assert a[::2]==x[::2]==y[::2]==bounds(v,6362)[::2]
+    for tab,control in [(3,543),(6,6309),(7,6317)]:
+        assert send(sheet,0x400+101,tab,None)
+        pane=page(sheet,control)
+        assert bounds(pane,control)[:3]==a[:3]
+        if tab==3:
+            edit_top=bounds(pane,100)[1]
+        if tab==6:
+            assert bounds(pane,6306)[1]==edit_top
+    assert send(sheet,0x400+101,4,None)
+    print("PASS options page margins and control spacing",flush=True)
     box=get(v,6362)
     assert send(box,0x147,0,None)==0
     send(box,0x14e,1,None)
@@ -39,6 +58,10 @@ try:
     assert send(sheet,0x400+101,1,None)
     time.sleep(.1)
     v=page(sheet,6353)
+    icons=get(v,2304)
+    if not send(icons,0xf0,0,None):
+        send(icons,0xf5,0,None)
+    assert send(icons,0xf0,0,None)==1
     send(v,273,6354,get(v,6354))
 finally:finish(p,main,sheet,True)
 p,main,sheet=open_page(4)
@@ -47,10 +70,10 @@ try:
 finally:finish(p,main,sheet,False)
 probe=lab/'shell-portable.exe'
 assert probe.exists()
-result=subprocess.run([probe,target/'NSFW-ZipShell.dll',archive],check=True,stdout=subprocess.PIPE,timeout=6)
+result=subprocess.run([probe,target/'NSFW-ZipShell.dll',archive,'--check-logo'],check=True,stdout=subprocess.PIPE,timeout=6)
 assert 'NSFWZip.Extract.15' in result.stdout.decode('utf8')
 assert actual_profile()==before
-print("PASS separate settings, Shell menu and persistence",flush=True)
+print("PASS separate settings, Shell menu icons on both levels and persistence",flush=True)
 
 def close(p):
     for w in windows(p.pid):user.PostMessageW(w,16,0,0)

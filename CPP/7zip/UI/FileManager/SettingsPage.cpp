@@ -134,7 +134,7 @@ bool CSettingsPage::OnInit()
   CheckButton(IDX_SETTINGS_SHOW_DOTS, st.ShowDots);
   CheckButton(6360,NDesk::Read(L"OpenOutput")!=0);
   SetItemText(6360,NDesk::Tr(L"解压成功后自动打开目标文件夹",L"Open the output folder after successful extraction"));
-  SetItemText(6361,NDesk::Tr(L"请求删除源文件时的处理方式",L"When source deletion is requested"));
+  SetItemText(6361,NDesk::Tr(L"请求删除源文件时的处理方式：",L"When source deletion is requested:"));
   SendMessageW(GetItem(6362),CB_ADDSTRING,0,(LPARAM)NDesk::Tr(L"移至回收站",L"Move to Recycle Bin"));
   SendMessageW(GetItem(6362),CB_ADDSTRING,0,(LPARAM)NDesk::Tr(L"永久删除",L"Delete permanently"));
   SendMessageW(GetItem(6362),CB_SETCURSEL,NDesk::Read(L"PermanentDelete")==1,0);
