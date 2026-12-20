@@ -76,6 +76,13 @@ New-Item -ItemType Directory -Path $artifacts | Out-Null
 $setup="$artifacts\$base-x64.exe"
 $opts=@('/V2','/INPUTCHARSET','UTF8',"/DROOT=$root","/DWORK=$work","/DVER=$ver","/DCLASSID=$clsid","/DOUTPUT=$setup","/DPAYLOAD=$work\desktop")
 if ($Lab) { $opts+="/DLAB=$token" }
+# Check the preprocessed code, including MUI macros, before creating any package.
+$expanded = & "$nsis\Bin\makensis.exe" @opts /PPO "$root\packaging\NSFW-Zip.nsi"
+if ($LASTEXITCODE) { throw 'Could not inspect the installer script' }
+$expectedReboots = if ($Lab) { 0 } else { 1 }
+if (@($expanded -match '^\s*Reboot\s*(?:;.*)?$').Count -ne $expectedReboots) {
+    throw 'Unexpected reboot command in setup'
+}
 & "$nsis\Bin\makensis.exe" @opts "$root\packaging\NSFW-Zip.nsi"
 if ($LASTEXITCODE -or !(Test-Path -LiteralPath $setup)) { throw 'Installer build failed' }
 # Inspect the actual installer before publishing. A lab-only dry run cannot

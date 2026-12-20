@@ -35,19 +35,47 @@ def write(path,value,name=""):
     with winreg.CreateKey(userkey,db+"\\"+path) as k:winreg.SetValueEx(k,name,0,1,value)
 def checked(h):
     return bool(send(h,240,0,None))
-def await_finish(p,mapped=False):
+def await_finish(p,mapped=False,choice=None):
+    assert read('', 'RestartConfirmed') is None
     end=time.monotonic()+9
     while p.poll()==None:
         assert time.monotonic()<end,[(label(h),[s for _,_,_,s in controls(h) if s][:12]) for h in windows(p.pid)]
         for w in windows(p.pid):
             if get(w,1) and ("完成" in label(get(w,1)) or "Finish" in label(get(w,1))):
+                view=controls(w)
                 if mapped:
-                    assert any('资源管理器下次重启' in s or 'Explorer next restarts' in s
-                               for _,_,_,s in controls(w)), controls(w)
+                    assert any('下次登录' in s or 'sign in again' in s for _,_,_,s in view), view
+                restart=[h for h,_,t,s in view if t=='Button' and s in
+                         ('重启电脑以应用全部更新','Restart my PC to apply all updates')]
+                assert len(restart)==int(choice is not None),view
+                if restart:
+                    box=restart[0]
+                    launch=next(h for h,_,t,s in view if t=='Button' and 'NSFW-Zip' in s)
+                    assert not checked(box) and not checked(launch)
+                    if choice in ('yes','no'):
+                        button(launch)
+                        button(box)
+                        assert checked(box) and not checked(launch)
+                        button(launch)
+                        assert not checked(box) and checked(launch)
+                        button(box)
+                        assert checked(box) and not checked(launch)
                 button(get(w,1))
+                if choice in ('yes','no'):
+                    question=wait_for(p.pid,lambda h:h!=w and get(h,6) and get(h,7))
+                    # Only answer the unique, no-reboot lab prompt.
+                    if not any('[LAB '+lab.name[8:]+']' in s for _,_,_,s in controls(question)):
+                        raise RuntimeError('Unknown confirmation dialog')
+                    assert send(question,0x400,0,None)&0xffff==7  # DM_GETDEFID, IDNO
+                    button(get(question,6 if choice=='yes' else 7))
                 break
         time.sleep(.05)
     assert p.returncode==0,p.returncode
+    assert read('', 'RestartConfirmed')==(1 if choice=='yes' else None)
+    if choice=='yes':
+        with winreg.OpenKey(userkey,db,0,winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k,'RestartConfirmed')
+    print("PASS finish page",choice or 'uninstaller',flush=True)
 def run_wizard(chinese,shell,upgrade=False,mapped=False):
     p=subprocess.Popen([setup])
     try:
@@ -71,7 +99,7 @@ def run_wizard(chinese,shell,upgrade=False,mapped=False):
         if upgrade:
             assert checked(menu)==shell
             click(w)
-            await_finish(p,mapped)
+            await_finish(p,mapped,choice="no" if chinese else "yes")
             return
         assert checked(menu)
         if not shell:button(menu)
@@ -83,7 +111,7 @@ def run_wizard(chinese,shell,upgrade=False,mapped=False):
         button(kinds['.rar'])
         click(w)
         time.sleep(.4)
-        await_finish(p)
+        await_finish(p,choice="later")
     finally:
         if p.poll()==None:p.kill();p.wait()
 
@@ -170,6 +198,7 @@ def suite():
                 finally:
                     assert c.windll.kernel32.FreeLibrary(c.c_void_p(dll._handle))
                 subprocess.run([setup,'/S'],timeout=10,check=True)
+                assert read('', 'RestartConfirmed') is None  # Silent upgrade
                 assert not backup.exists() and read(arp,'ShellBackup.1') is None
                 assert unrelated.read_bytes()==b'unrelated'
                 unrelated.unlink()

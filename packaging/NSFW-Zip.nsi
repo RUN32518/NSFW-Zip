@@ -71,10 +71,18 @@ Page custom Options OptionsLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\NSFW-Zip.exe"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
-!define MUI_FINISHPAGE_TEXT "$(MUI_TEXT_FINISH_INFO_TEXT)$ShellHint"
+!define MUI_FINISHPAGE_TEXT "$(SetupDone)$ShellHint"
+; Use a second native checkbox. Disable MUI's independent reboot path.
+!define MUI_FINISHPAGE_NOREBOOTSUPPORT
+!define MUI_FINISHPAGE_SHOWREADME ""
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(RestartPC)"
+!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION ConfirmRestart
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishOptions
 !insertmacro MUI_PAGE_FINISH
 UninstPage custom un.Confirm un.ConfirmLeave
 !insertmacro MUI_UNPAGE_INSTFILES
+!define MUI_FINISHPAGE_NOREBOOTSUPPORT
 !insertmacro MUI_UNPAGE_FINISH
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
@@ -99,7 +107,11 @@ UninstPage custom un.Confirm un.ConfirmLeave
 !insertmacro Text OwnerError "The installation path does not match this uninstaller. No files were removed." "卸载程序与已登记的安装路径不一致。未删除任何文件。"
 !insertmacro Text NeedWindows "Requires 64-bit Windows 10 or later." "需要 64 位 Windows 10 或更高版本。"
 !insertmacro Text CloseApps "Cannot replace $LockedFile (Windows error $LockError). Close the program using this file, check write permissions and retry." "无法替换 $LockedFile（Windows 错误 $LockError）。请关闭占用此文件的程序，检查写入权限后重试。"
-!insertmacro Text ShellLoaded "The new context menu will appear when Windows Explorer next restarts. You can use NSFW-Zip now." "NSFW-Zip 已可使用。资源管理器下次重启时会加载新版右键菜单。"
+!insertmacro Text SetupDone "NSFW-Zip is ready to use. You can restart your PC later." "NSFW-Zip 安装完成，可以立即使用。你也可以稍后再重启电脑。"
+!insertmacro Text ShellLoaded "The old context menu may remain until you sign in again." "旧版右键菜单可能保留到下次登录。"
+!insertmacro Text RestartPC "Restart my PC to apply all updates" "重启电脑以应用全部更新"
+!insertmacro Text AskRestart "Restart your PC now?$\r$\n$\r$\nSave your work and wait for file transfers to finish first. Choose No to restart later." "确定现在重启电脑吗？$\r$\n$\r$\n请先保存所有工作，等待文件传输完成。选择“否”可稍后自行重启。"
+!insertmacro Text RestartFailed "Windows could not restart. Installation succeeded. Restart your PC later from the Start menu." "Windows 未能重启。安装已完成，请稍后通过开始菜单自行重启电脑。"
 !insertmacro Text ShellFailed "Cannot update $INSTDIR\NSFW-ZipShell.dll (Windows error $LockError). Close programs using the extension and retry." "无法更新 $INSTDIR\NSFW-ZipShell.dll（Windows 错误 $LockError）。请关闭占用该扩展的程序后重试。"
 !insertmacro Text FilesFailed "Could not write the program files to $INSTDIR. Check available space and write access." "无法将程序文件写入 $INSTDIR。请检查磁盘可用空间和目录写入权限。"
 !insertmacro Text UninstallerFailed "Could not create $INSTDIR\Uninstall.exe. Check whether the file is in use or read-only." "无法创建 $INSTDIR\Uninstall.exe。请检查该文件是否被占用或设为只读。"
@@ -107,6 +119,48 @@ UninstPage custom un.Confirm un.ConfirmLeave
 !insertmacro Text ShortcutFailed "Could not create the Start menu shortcuts for this account." "无法为当前用户创建开始菜单快捷方式。"
 !insertmacro Text IntegrationFailed "Could not update the context menu or file associations for this account." "无法为当前用户更新右键菜单或文件关联。"
 !insertmacro Text UninstallFailed "Check file permissions. All-user associations require administrator rights." "请检查文件权限。若曾设置所有用户的文件关联，请使用管理员权限卸载。"
+
+Function FinishOptions
+  ${NSD_OnClick} $mui.FinishPage.Run FinishChoice
+  ${NSD_OnClick} $mui.FinishPage.ShowReadme FinishChoice
+FunctionEnd
+
+; Do not start the file manager and reboot at the same time.
+Function FinishChoice
+  Pop $0
+  ${NSD_GetState} $0 $1
+  ${If} $1 == ${BST_CHECKED}
+    ${If} $0 == $mui.FinishPage.Run
+      ${NSD_Uncheck} $mui.FinishPage.ShowReadme
+    ${Else}
+      ${NSD_Uncheck} $mui.FinishPage.Run
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function ConfirmRestart
+  IfSilent done
+  !ifdef LAB
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "[LAB ${LAB}] $\r$\n$(AskRestart)" /SD IDNO IDYES confirmed
+  !else
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(AskRestart)" /SD IDNO IDYES confirmed
+  !endif
+  Return
+  confirmed:
+    !ifdef LAB
+      ; The isolated installer cannot issue a real reboot.
+      WriteRegDWORD HKCU "${REG}" "RestartConfirmed" 1
+    !else
+      Reboot
+    !endif
+  done:
+FunctionEnd
+
+!ifndef LAB
+Function .onRebootFailed
+  MessageBox MB_ICONEXCLAMATION "$(RestartFailed)" /SD IDOK
+FunctionEnd
+!endif
 
 Function .onInit
   SetRegView 64
