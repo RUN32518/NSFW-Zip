@@ -52,6 +52,11 @@ Var VaultBox
 Var Existing
 Var Visiting
 Var PageHandle
+Var ShellTemp
+Var ShellSlot
+Var ShellHint
+Var LockedFile
+Var LockError
 
 !macro States ext index x y
   Var Check_${ext}
@@ -66,6 +71,7 @@ Page custom Options OptionsLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\NSFW-Zip.exe"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
+!define MUI_FINISHPAGE_TEXT "$(MUI_TEXT_FINISH_INFO_TEXT)$ShellHint"
 !insertmacro MUI_PAGE_FINISH
 UninstPage custom un.Confirm un.ConfirmLeave
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -92,7 +98,9 @@ UninstPage custom un.Confirm un.ConfirmLeave
 !insertmacro Text WrongPath "Choose an empty folder. To upgrade, use the existing installation folder." "请选择空文件夹。升级时请使用原安装目录。"
 !insertmacro Text OwnerError "The installation path does not match this uninstaller. No files were removed." "卸载程序与已登记的安装路径不一致。未删除任何文件。"
 !insertmacro Text NeedWindows "Requires 64-bit Windows 10 or later." "需要 64 位 Windows 10 或更高版本。"
-!insertmacro Text CloseApps "Close NSFW-Zip and any Explorer windows using the extension, then retry." "请关闭 NSFW-Zip 和正在使用右键扩展的资源管理器窗口，再重试。"
+!insertmacro Text CloseApps "Cannot replace $LockedFile (Windows error $LockError). Close the program using this file, check write permissions and retry." "无法替换 $LockedFile（Windows 错误 $LockError）。请关闭占用此文件的程序，检查写入权限后重试。"
+!insertmacro Text ShellLoaded "The new context menu will appear when Windows Explorer next restarts. You can use NSFW-Zip now." "NSFW-Zip 已可使用。资源管理器下次重启时会加载新版右键菜单。"
+!insertmacro Text ShellFailed "Cannot update $INSTDIR\NSFW-ZipShell.dll (Windows error $LockError). Close programs using the extension and retry." "无法更新 $INSTDIR\NSFW-ZipShell.dll（Windows 错误 $LockError）。请关闭占用该扩展的程序后重试。"
 !insertmacro Text FilesFailed "Could not write the program files to $INSTDIR. Check available space and write access." "无法将程序文件写入 $INSTDIR。请检查磁盘可用空间和目录写入权限。"
 !insertmacro Text UninstallerFailed "Could not create $INSTDIR\Uninstall.exe. Check whether the file is in use or read-only." "无法创建 $INSTDIR\Uninstall.exe。请检查该文件是否被占用或设为只读。"
 !insertmacro Text RegistrationFailed "Could not save the installation information for this account." "无法为当前用户保存安装信息。"
@@ -305,9 +313,11 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-!macro InUse file
+!macro InUse file access share
   ${If} ${FileExists} "$INSTDIR\${file}"
-    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${file}", i 0x40010000, i 1, p 0, i 3, i 0, p 0) p.r0'
+    StrCpy $LockedFile "$INSTDIR\${file}"
+    System::Call 'kernel32::CreateFileW(w "$LockedFile", i ${access}, i ${share}, p 0, i 3, i 0, p 0) p.r0 ?e'
+    Pop $LockError
     ${If} $0 == -1
       Goto locked
     ${EndIf}
@@ -316,13 +326,18 @@ FunctionEnd
 !macroend
 !macro CheckLocks installing
   retry:
-  !insertmacro InUse "NSFW-Zip.exe"
-  !insertmacro InUse "NSFW-ZipG.exe"
-  !insertmacro InUse "NSFW-ZipShell.dll"
-  !insertmacro InUse "7z.dll"
-  !insertmacro InUse "7z.exe"
+  !insertmacro InUse "NSFW-Zip.exe" 0x40010000 1
+  !insertmacro InUse "NSFW-ZipG.exe" 0x40010000 1
   !if ${installing} == 1
-    !insertmacro InUse "Uninstall.exe"
+    ; Explorer maps the DLL read-only. Probe for replacement, not in-place writes.
+    !insertmacro InUse "NSFW-ZipShell.dll" 0x80110000 7
+  !else
+    !insertmacro InUse "NSFW-ZipShell.dll" 0x40010000 1
+  !endif
+  !insertmacro InUse "7z.dll" 0x40010000 1
+  !insertmacro InUse "7z.exe" 0x40010000 1
+  !if ${installing} == 1
+    !insertmacro InUse "Uninstall.exe" 0x40010000 1
   !endif
   Goto free
   locked:
@@ -330,6 +345,78 @@ FunctionEnd
     Abort
   free:
 !macroend
+
+; Only remove backup slots this installation recorded, never a wildcard.
+!macro CleanShellBackups
+  StrCpy $ShellSlot 0
+  ${Do}
+    ReadRegDWORD $0 HKCU "${ARP}" "ShellBackup.$ShellSlot"
+    ${If} $0 == 1
+      ClearErrors
+      ${If} ${FileExists} "${SHELLDLL}.old.$ShellSlot"
+        Delete "${SHELLDLL}.old.$ShellSlot"
+      ${EndIf}
+      ${IfNot} ${Errors}
+        DeleteRegValue HKCU "${ARP}" "ShellBackup.$ShellSlot"
+      ${EndIf}
+    ${EndIf}
+    IntOp $ShellSlot $ShellSlot + 1
+  ${LoopWhile} $ShellSlot < 32
+  ClearErrors
+!macroend
+
+; Stage on the same volume. Explorer can keep using the old image while new
+; processes load the replacement from the original registered path.
+Function InstallShell
+  !insertmacro CleanShellBackups
+  GetTempFileName $ShellTemp "$INSTDIR"
+  IfErrors failed_stage
+  File /oname=$ShellTemp "${PAYLOAD}\NSFW-ZipShell.dll"
+  IfErrors failed_stage
+  ${IfNot} ${FileExists} "${SHELLDLL}"
+    Rename "$ShellTemp" "${SHELLDLL}"
+    IfErrors failed_stage
+    Return
+  ${EndIf}
+  StrCpy $ShellSlot 0
+  ${DoWhile} ${FileExists} "${SHELLDLL}.old.$ShellSlot"
+    IntOp $ShellSlot $ShellSlot + 1
+    ${If} $ShellSlot >= 32
+      StrCpy $LockError 183
+      Goto failed_replace
+    ${EndIf}
+  ${Loop}
+  ClearErrors
+  WriteRegDWORD HKCU "${ARP}" "ShellBackup.$ShellSlot" 1
+  IfErrors failed_stage
+  System::Call 'kernel32::ReplaceFileW(w "${SHELLDLL}", w "$ShellTemp", w "${SHELLDLL}.old.$ShellSlot", i 0, p 0, p 0) i.r0 ?e'
+  Pop $LockError
+  ${If} $0 == 0
+    ; Failure 1177 can leave the original at the backup path.
+    ${IfNot} ${FileExists} "${SHELLDLL}"
+      Rename "${SHELLDLL}.old.$ShellSlot" "${SHELLDLL}"
+    ${EndIf}
+    DeleteRegValue HKCU "${ARP}" "ShellBackup.$ShellSlot"
+    Goto failed_replace
+  ${EndIf}
+  ClearErrors
+  Delete "${SHELLDLL}.old.$ShellSlot"
+  ${If} ${Errors}
+    StrCpy $ShellHint "$\r$\n$\r$\n$(ShellLoaded)"
+  ${Else}
+    DeleteRegValue HKCU "${ARP}" "ShellBackup.$ShellSlot"
+  ${EndIf}
+  ClearErrors
+  Return
+  failed_stage:
+    Delete "$ShellTemp"
+    MessageBox MB_ICONSTOP "$(FilesFailed)" /SD IDOK
+    Abort
+  failed_replace:
+    Delete "$ShellTemp"
+    MessageBox MB_ICONSTOP "$(ShellFailed)" /SD IDOK
+    Abort
+FunctionEnd
 
 Section "NSFW-Zip"
   Call CheckFolder
@@ -340,7 +427,8 @@ Section "NSFW-Zip"
   SetOutPath "$INSTDIR"
   IfErrors files_failed
   SetOverwrite on
-  File /r "${PAYLOAD}\*"
+  Call InstallShell
+  File /r /x NSFW-ZipShell.dll "${PAYLOAD}\*"
   IfErrors files_failed
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   IfErrors uninstaller_failed
@@ -445,6 +533,7 @@ FunctionEnd
 
 Section "Uninstall"
   !insertmacro CheckLocks 0
+  !insertmacro CleanShellBackups
   !insertmacro Formats RestoreMachine
   !insertmacro UndoShell
   !insertmacro Formats Restore

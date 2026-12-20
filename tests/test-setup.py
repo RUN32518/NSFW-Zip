@@ -35,17 +35,20 @@ def write(path,value,name=""):
     with winreg.CreateKey(userkey,db+"\\"+path) as k:winreg.SetValueEx(k,name,0,1,value)
 def checked(h):
     return bool(send(h,240,0,None))
-def await_finish(p):
+def await_finish(p,mapped=False):
     end=time.monotonic()+9
     while p.poll()==None:
         assert time.monotonic()<end,[(label(h),[s for _,_,_,s in controls(h) if s][:12]) for h in windows(p.pid)]
         for w in windows(p.pid):
             if get(w,1) and ("完成" in label(get(w,1)) or "Finish" in label(get(w,1))):
+                if mapped:
+                    assert any('资源管理器下次重启' in s or 'Explorer next restarts' in s
+                               for _,_,_,s in controls(w)), controls(w)
                 button(get(w,1))
                 break
         time.sleep(.05)
     assert p.returncode==0,p.returncode
-def run_wizard(chinese,shell,upgrade=False):
+def run_wizard(chinese,shell,upgrade=False,mapped=False):
     p=subprocess.Popen([setup])
     try:
         w=wait_for(p.pid,lambda w:get(w,1002) and get(w,1))
@@ -68,7 +71,7 @@ def run_wizard(chinese,shell,upgrade=False):
         if upgrade:
             assert checked(menu)==shell
             click(w)
-            await_finish(p)
+            await_finish(p,mapped)
             return
         assert checked(menu)
         if not shell:button(menu)
@@ -144,7 +147,35 @@ def suite():
                 assert notice.read_bytes()==b"previous version"
                 assert read(arp,"DisplayVersion")=="0.6.0"
                 print("PASS upgrade protection with an occupied uninstaller",flush=True)
-            run_wizard(chinese,i!=1,upgrade=True)
+            if i==0:
+                shell=folder/'NSFW-ZipShell.dll'
+                # No FILE_SHARE_DELETE: even the replacement must be blocked.
+                with shell.open('rb'):
+                    assert subprocess.run([setup,'/S'],timeout=10).returncode!=0
+                assert notice.read_bytes()==b"previous version"
+                assert read(arp,"DisplayVersion")=="0.6.0"
+                # Keep a real image mapped like Explorer. Distinguish the old
+                # bytes with a harmless PE overlay, without requiring an old release.
+                previous=shell.read_bytes()+b"old test version"
+                shell.write_bytes(previous)
+                unrelated=folder/'NSFW-ZipShell.dll.old.0'
+                unrelated.write_bytes(b'unrelated')
+                backup=folder/'NSFW-ZipShell.dll.old.1'
+                dll=c.WinDLL(str(shell))
+                try:
+                    run_wizard(chinese,True,upgrade=True,mapped=True)
+                    assert shell.read_bytes()==(lab/'desktop'/shell.name).read_bytes()
+                    assert backup.read_bytes()==previous
+                    assert read(arp,'ShellBackup.1')==1
+                finally:
+                    assert c.windll.kernel32.FreeLibrary(c.c_void_p(dll._handle))
+                subprocess.run([setup,'/S'],timeout=10,check=True)
+                assert not backup.exists() and read(arp,'ShellBackup.1') is None
+                assert unrelated.read_bytes()==b'unrelated'
+                unrelated.unlink()
+                print("PASS mapped shell upgrade, cleanup, unrelated file and exclusive lock",flush=True)
+            else:
+                run_wizard(chinese,False,upgrade=True)
             assert (folder/'NOTICE.txt').read_bytes()==(lab/'desktop/NOTICE.txt').read_bytes()
             assert read(arp,"DisplayVersion")==version
             assert read(arp,"InstallLocation")==str(folder)
