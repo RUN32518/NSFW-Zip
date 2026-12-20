@@ -28,6 +28,16 @@ if (!$ReuseBuild) {
     & "$root\scripts\build-desktop.ps1"
     & "$root\scripts\build-desktop.ps1" -Portable
 }
+# Embed a short-lived x64 helper in setup, never in the installed or portable files.
+$vswhere=Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+$vs=& $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vars="$vs\VC\Auxiliary\Build\vcvars64.bat"
+$labDefine=if ($Lab) { '/DNSFWZIP_SETUP_LAB ' } else { '' }
+Push-Location $work
+try {
+    & $env:ComSpec /d /c ('call "' + $vars + '" && cl /nologo /W4 /WX /O1 /MT /EHsc /utf-8 ' + $labDefine + '"'+$root+'\packaging\RestartExplorer.cpp" /link /SUBSYSTEM:WINDOWS') *> "$work\restart.log"
+    if ($LASTEXITCODE) { throw "Restart helper build failed. See $work\restart.log" }
+} finally { Pop-Location }
 $archive="$root\build\nsis-3.13.zip"
 if (!(Test-Path -LiteralPath $archive)) {
     Invoke-WebRequest 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip' -UseBasicParsing -OutFile $archive

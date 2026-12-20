@@ -35,20 +35,35 @@ def write(path,value,name=""):
     with winreg.CreateKey(userkey,db+"\\"+path) as k:winreg.SetValueEx(k,name,0,1,value)
 def checked(h):
     return bool(send(h,240,0,None))
-def await_finish(p,mapped=False):
+def clear_probe():
+    with winreg.CreateKey(userkey, db) as k:
+        try: winreg.DeleteValue(k,'RestartProbe')
+        except FileNotFoundError: pass
+
+def await_finish(p,shell=None,opt_out=False):
     end=time.monotonic()+9
     while p.poll()==None:
         assert time.monotonic()<end,[(label(h),[s for _,_,_,s in controls(h) if s][:12]) for h in windows(p.pid)]
         for w in windows(p.pid):
             if get(w,1) and ("完成" in label(get(w,1)) or "Finish" in label(get(w,1))):
-                if mapped:
-                    assert any('资源管理器下次重启' in s or 'Explorer next restarts' in s
+                options=[h for h,_,kind,s in controls(w) if kind=='Button' and
+                         s in ('重启 Windows 资源管理器','Restart Windows Explorer')]
+                assert len(options)==int(bool(shell)), controls(w)
+                if shell:
+                    assert checked(options[0])
+                    assert any('请先等待' in s or 'Wait for file transfers' in s
                                for _,_,_,s in controls(w)), controls(w)
+                    if opt_out:
+                        button(options[0])
+                        assert not checked(options[0])
+                assert read('', 'RestartProbe') is None
                 button(get(w,1))
                 break
         time.sleep(.05)
     assert p.returncode==0,p.returncode
-def run_wizard(chinese,shell,upgrade=False,mapped=False):
+    assert read('', 'RestartProbe')==(0 if shell and not opt_out else None)
+    clear_probe()
+def run_wizard(chinese,shell,upgrade=False):
     p=subprocess.Popen([setup])
     try:
         w=wait_for(p.pid,lambda w:get(w,1002) and get(w,1))
@@ -71,7 +86,7 @@ def run_wizard(chinese,shell,upgrade=False,mapped=False):
         if upgrade:
             assert checked(menu)==shell
             click(w)
-            await_finish(p,mapped)
+            await_finish(p,shell)
             return
         assert checked(menu)
         if not shell:button(menu)
@@ -83,7 +98,7 @@ def run_wizard(chinese,shell,upgrade=False,mapped=False):
         button(kinds['.rar'])
         click(w)
         time.sleep(.4)
-        await_finish(p)
+        await_finish(p,shell,opt_out=chinese)
     finally:
         if p.poll()==None:p.kill();p.wait()
 
@@ -163,13 +178,14 @@ def suite():
                 backup=folder/'NSFW-ZipShell.dll.old.1'
                 dll=c.WinDLL(str(shell))
                 try:
-                    run_wizard(chinese,True,upgrade=True,mapped=True)
+                    run_wizard(chinese,True,upgrade=True)
                     assert shell.read_bytes()==(lab/'desktop'/shell.name).read_bytes()
                     assert backup.read_bytes()==previous
                     assert read(arp,'ShellBackup.1')==1
                 finally:
                     assert c.windll.kernel32.FreeLibrary(c.c_void_p(dll._handle))
                 subprocess.run([setup,'/S'],timeout=10,check=True)
+                assert read('', 'RestartProbe') is None  # Silent setup must not restart Explorer.
                 assert not backup.exists() and read(arp,'ShellBackup.1') is None
                 assert unrelated.read_bytes()==b'unrelated'
                 unrelated.unlink()

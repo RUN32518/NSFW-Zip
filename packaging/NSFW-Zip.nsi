@@ -71,7 +71,12 @@ Page custom Options OptionsLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\NSFW-Zip.exe"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
-!define MUI_FINISHPAGE_TEXT "$(MUI_TEXT_FINISH_INFO_TEXT)$ShellHint"
+!define MUI_FINISHPAGE_TEXT "$ShellHint"
+; The second native MUI checkbox is checked by default.
+!define MUI_FINISHPAGE_SHOWREADME ""
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(RestartMenu)"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION RestartExplorer
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishOptions
 !insertmacro MUI_PAGE_FINISH
 UninstPage custom un.Confirm un.ConfirmLeave
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -99,7 +104,9 @@ UninstPage custom un.Confirm un.ConfirmLeave
 !insertmacro Text OwnerError "The installation path does not match this uninstaller. No files were removed." "卸载程序与已登记的安装路径不一致。未删除任何文件。"
 !insertmacro Text NeedWindows "Requires 64-bit Windows 10 or later." "需要 64 位 Windows 10 或更高版本。"
 !insertmacro Text CloseApps "Cannot replace $LockedFile (Windows error $LockError). Close the program using this file, check write permissions and retry." "无法替换 $LockedFile（Windows 错误 $LockError）。请关闭占用此文件的程序，检查写入权限后重试。"
-!insertmacro Text ShellLoaded "The new context menu will appear when Windows Explorer next restarts. You can use NSFW-Zip now." "NSFW-Zip 已可使用。资源管理器下次重启时会加载新版右键菜单。"
+!insertmacro Text RestartMenu "Restart Windows Explorer" "重启 Windows 资源管理器"
+!insertmacro Text MenuReady "NSFW-Zip is installed. Restart Explorer to apply the context menu now. Folder windows may close. Wait for file transfers to finish first." "NSFW-Zip 安装完成。重启资源管理器可使新版右键菜单立即生效。文件夹窗口可能会关闭，请先等待文件复制或移动完成。"
+!insertmacro Text RestartFailed "NSFW-Zip is installed. Explorer did not restart as expected. Restart Windows Explorer in Task Manager or sign in again to refresh the context menu." "NSFW-Zip 已安装成功。未能确认资源管理器已重启。请在任务管理器中重启 Windows 资源管理器，或重新登录后使用新版右键菜单。"
 !insertmacro Text ShellFailed "Cannot update $INSTDIR\NSFW-ZipShell.dll (Windows error $LockError). Close programs using the extension and retry." "无法更新 $INSTDIR\NSFW-ZipShell.dll（Windows 错误 $LockError）。请关闭占用该扩展的程序后重试。"
 !insertmacro Text FilesFailed "Could not write the program files to $INSTDIR. Check available space and write access." "无法将程序文件写入 $INSTDIR。请检查磁盘可用空间和目录写入权限。"
 !insertmacro Text UninstallerFailed "Could not create $INSTDIR\Uninstall.exe. Check whether the file is in use or read-only." "无法创建 $INSTDIR\Uninstall.exe。请检查该文件是否被占用或设为只读。"
@@ -401,9 +408,7 @@ Function InstallShell
   ${EndIf}
   ClearErrors
   Delete "${SHELLDLL}.old.$ShellSlot"
-  ${If} ${Errors}
-    StrCpy $ShellHint "$\r$\n$\r$\n$(ShellLoaded)"
-  ${Else}
+  ${IfNot} ${Errors}
     DeleteRegValue HKCU "${ARP}" "ShellBackup.$ShellSlot"
   ${EndIf}
   ClearErrors
@@ -416,6 +421,37 @@ Function InstallShell
     Delete "$ShellTemp"
     MessageBox MB_ICONSTOP "$(ShellFailed)" /SD IDOK
     Abort
+FunctionEnd
+
+Function FinishOptions
+  ${If} $Integration != 1
+    ${NSD_Uncheck} $mui.FinishPage.ShowReadme
+    ShowWindow $mui.FinishPage.ShowReadme ${SW_HIDE}
+  ${EndIf}
+FunctionEnd
+
+Function RestartExplorer
+  IfSilent done
+  StrCmp $Integration 1 0 done
+  InitPluginsDir
+  ClearErrors
+  File /oname=$PLUGINSDIR\RestartExplorer.exe "${WORK}\RestartExplorer.exe"
+  IfErrors failed_restart
+  !ifdef LAB
+    ; The lab executable contains no shutdown/restart code.
+    ExecWait '"$PLUGINSDIR\RestartExplorer.exe" --check' $0
+    IfErrors failed_restart
+    WriteRegDWORD HKCU "${REG}" "RestartProbe" $0
+  !else
+    ExecWait '"$PLUGINSDIR\RestartExplorer.exe" --restart' $0
+    IfErrors failed_restart
+  !endif
+  StrCmp $0 0 0 failed_restart
+  !insertmacro CleanShellBackups
+  Goto done
+  failed_restart:
+    MessageBox MB_ICONEXCLAMATION "$(RestartFailed)" /SD IDOK
+  done:
 FunctionEnd
 
 Section "NSFW-Zip"
@@ -456,7 +492,9 @@ Section "NSFW-Zip"
     IfErrors registration_failed
   ${EndIf}
   ClearErrors
+  StrCpy $ShellHint "$(MUI_TEXT_FINISH_INFO_TEXT)"
   ${If} $Integration == 1
+    StrCpy $ShellHint "$(MenuReady)"
     WriteRegStr HKCU "${SERVER}" "" "NSFW-Zip Shell Extension"
     WriteRegStr HKCU "${SERVER}\InprocServer32" "" "${SHELLDLL}"
     WriteRegStr HKCU "${SERVER}\InprocServer32" "ThreadingModel" "Apartment"
