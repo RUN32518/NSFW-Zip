@@ -28,16 +28,6 @@ if (!$ReuseBuild) {
     & "$root\scripts\build-desktop.ps1"
     & "$root\scripts\build-desktop.ps1" -Portable
 }
-# Embed a short-lived x64 helper in setup, never in the installed or portable files.
-$vswhere=Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-$vs=& $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-$vars="$vs\VC\Auxiliary\Build\vcvars64.bat"
-$labDefine=if ($Lab) { '/DNSFWZIP_SETUP_LAB ' } else { '' }
-Push-Location $work
-try {
-    & $env:ComSpec /d /c ('call "' + $vars + '" && cl /nologo /W4 /WX /O1 /MT /EHsc /utf-8 ' + $labDefine + '"'+$root+'\packaging\RestartExplorer.cpp" /link /SUBSYSTEM:WINDOWS') *> "$work\restart.log"
-    if ($LASTEXITCODE) { throw "Restart helper build failed. See $work\restart.log" }
-} finally { Pop-Location }
 $archive="$root\build\nsis-3.13.zip"
 if (!(Test-Path -LiteralPath $archive)) {
     Invoke-WebRequest 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip' -UseBasicParsing -OutFile $archive
@@ -88,6 +78,13 @@ $opts=@('/V2','/INPUTCHARSET','UTF8',"/DROOT=$root","/DWORK=$work","/DVER=$ver",
 if ($Lab) { $opts+="/DLAB=$token" }
 & "$nsis\Bin\makensis.exe" @opts "$root\packaging\NSFW-Zip.nsi"
 if ($LASTEXITCODE -or !(Test-Path -LiteralPath $setup)) { throw 'Installer build failed' }
+# Inspect the actual installer before publishing. A lab-only dry run cannot
+# catch an Explorer restart helper included only in the shipping package.
+$listing = & "$work\desktop\7z.exe" l -slt $setup
+if ($LASTEXITCODE -or !($listing -match '^Path = NSFW-Zip\.exe$') -or
+    ($listing -match '^Path = .*RestartExplorer\.exe$')) {
+    throw 'Cannot verify setup contents or Explorer restart helper detected'
+}
 $portable="$artifacts\$base-x64-Portable.zip"
 [IO.Compression.ZipFile]::CreateFromDirectory("$work\portable",$portable)
 Write-Host "Formats $($exts.Count)"
