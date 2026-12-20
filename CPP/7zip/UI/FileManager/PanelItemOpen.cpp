@@ -3,6 +3,7 @@
 
 #include "StdAfx.h"
 #include "Desktop.h"
+#include "ImagePreview.h"
 
 #include "../../../Common/MyWindows.h"
 
@@ -427,6 +428,7 @@ public:
 struct CTmpProcessInfo: public CTempFileInfo
 {
   CChildProcesses Processes;
+  CImagePreview Preview;
   HWND Window;
   UString FullPathFolderPrefix;
   bool UsePassword;
@@ -1275,6 +1277,14 @@ static THREAD_FUNC_DECL MyThreadFunction(void *param)
 
   }
 
+  if (!tpi->Preview.selected.IsEmpty())
+  {
+    // DDE / single-instance viewers may not supply a persistent process handle.
+    if (!mainProcessWasSet || isComplexMode)
+      WaitForSingleObject(g_ExitEventLauncher._exitEvent, INFINITE);
+    return 0; // The preview directory belongs to this session. Never update the archive.
+  }
+
   bool needCheckTimestamp = true;
 
   for (;;)
@@ -1519,6 +1529,26 @@ void CPanel::OpenItemInArchive(unsigned index, bool tryInternal, bool tryExterna
   {
     MessageBox_Error_UnsupportOperation();
     return;
+  }
+
+  if (tryExternal && !editMode && !_parentFolders.IsEmpty() && !IsItem_AltStream(index))
+  {
+    CMyUniquePtr<CTmpProcessInfo> session(new CTmpProcessInfo());
+    CProcess viewer;
+    if (session->Preview.Open(GetParent(), _folder, index, name, _parentFolders.Back(),
+        _parentFolders.Size()==1, viewer))
+    {
+      if (session->Preview.selected.IsEmpty()) return;
+      session->FilePath=session->Preview.selected;
+      session->FileInfo.Find(session->FilePath);
+      if ((HANDLE)viewer) session->Processes.SetMainProcess(viewer.Detach());
+      ::CThread th;
+      if (Thread_Create(&th,MyThreadFunction,session.get())!=0) throw 271825;
+      g_ExitEventLauncher._threads.Add(th);
+      g_ExitEventLauncher._numActiveThreads++;
+      session.release();
+      return;
+    }
   }
 
   bool tryAsArchive = tryInternal && (!tryExternal || !DoItemAlwaysStart(name));

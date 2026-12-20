@@ -11,6 +11,7 @@ UInt32 SelectedCP(HWND box);
 bool ZipPath(const UString &path);
 UInt32 ChooseCP(HWND owner, UInt32 current);
 extern UInt32 fileCP, passwordCP, detected;
+extern bool menuPreview;
 extern bool batch, reuse, skip, retry, allowSkip, zip;
 extern UString archive;
 extern UString retryMessage;
@@ -19,4 +20,9 @@ void FillPasswords(HWND combo);
 void PickPassword(HWND dialog, HWND combo);
 HWND EditOf(HWND combo);
 bool DrawPassword(const DRAWITEMSTRUCT &item);
+}
+
+namespace NDesk {
+UString ViewerPath();
+bool SaveViewerPath(const UString &path);
 }

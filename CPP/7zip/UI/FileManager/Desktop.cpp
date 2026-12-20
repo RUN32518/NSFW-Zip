@@ -40,6 +40,7 @@ bool ZipPath(const UString &path) {
   return false;
 }
 UInt32 fileCP=0,passwordCP=0,detected=0;
+bool menuPreview=false;
 bool batch=false,reuse=false,skip=false,retry=false,allowSkip=false,zip=false;
 UString archive;
 UString retryMessage;
@@ -156,7 +157,7 @@ extern "C" __declspec(dllexport) UINT WINAPI NZCodePage(const char *const *names
       else if (score>second) second=score;
     }
     if (!cp) cp=guess;
-    if (!fileCP && cp!=65001 && best-second<=8*(int)samples.size() && Read(L"PreviewUncertain")) {
+    if (!menuPreview && !fileCP && cp!=65001 && best-second<=8*(int)samples.size() && Read(L"PreviewUncertain")) {
       UINT chosen=ShowPreview(NULL,cp);
       if (chosen==UINT_MAX) return UINT_MAX;
       if (chosen) cp=chosen;
@@ -167,3 +168,20 @@ extern "C" __declspec(dllexport) UINT WINAPI NZCodePage(const char *const *names
 }
 }
 #pragma warning(pop)
+
+namespace NDesk {
+UString ViewerPath()
+{
+  NWindows::NRegistry::CKey key;
+  UString path;
+  if (!key.Open(HKEY_CURRENT_USER,L"" NSFWZIP_REGISTRY,KEY_READ))
+    key.QueryValue(L"ImageViewerPath",path);
+  return path;
+}
+bool SaveViewerPath(const UString &path)
+{
+  NWindows::NRegistry::CKey key;
+  return !key.Create(HKEY_CURRENT_USER,L"" NSFWZIP_REGISTRY) &&
+      !key.SetValue(L"ImageViewerPath",path.Ptr());
+}
+}

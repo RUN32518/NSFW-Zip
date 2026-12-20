@@ -4,6 +4,7 @@
 #include "StdAfx.h"
 #include "../../../Windows/PortableSettings.h"
 #include "Desktop.h"
+#include "../Common/ArchivePreview.h"
 
 #include "../../../Common/MyWindows.h"
 
@@ -661,6 +662,13 @@ static int WINAPI WinMain2(int nCmdShow)
   SplitStringToTwoStrings(commandsString, paramString, tailString);
   paramString.Trim();
   tailString.Trim();
+  if (paramString == L"--menu-preview")
+  {
+    int status = 1;
+    try { status = NPreview::ReadMenu(tailString); } catch (...) {}
+    FreeGlobalCodecs();
+    return status;
+  }
   if (NPlan::Parse(paramString) != NPlan::Ordinary || paramString==L"--here" || paramString==L"--to")
   {
     const UString exe = fs2us(NWindows::NDLL::GetModuleDirPrefix()) + L"NSFW-ZipG.exe";

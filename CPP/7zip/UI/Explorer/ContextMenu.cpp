@@ -2,6 +2,7 @@
 // ContextMenu.cpp
 
 #include "StdAfx.h"
+#include <stdio.h>
 #include "../../../../C/NsfwZip.h"
 
 #include "../../../Common/ComTry.h"
@@ -31,6 +32,7 @@
 
 #include "ContextMenu.h"
 #include "ContextMenuFlags.h"
+#include "../Common/ArchivePreview.h"
 #include "MenuLayout.h"  // User-defined menu order
 #include "MyMessages.h"
 
@@ -603,6 +605,58 @@ static HRESULT RETURN_WIN32_LastError_AS_HRESULT()
 */
     
 
+// Explorer never loads the archive codecs or waits for a password prompt.
+static UString Get7zFmPath();
+static bool ReadArchivePreview(const UString &path,NPreview::Request &info)
+{
+  if (path.Len()<4 || path.Len()>=4096 || path[1]!=L':' || path[2]!=L'\\') return false;
+  wchar_t drive[]={path[0],L':',L'\\',0};
+  if (GetDriveTypeW(drive)!=DRIVE_FIXED) return false;
+  CStringFinder finder;
+  if (!FindExt(" zip zipx cbz jar apk epub 7z cb7 rar cbr tar gz bz2 xz zst lzh cab iso wim arj 001",path,finder))
+    return false;
+  const DWORD attr=GetFileAttributesW(path);
+  if (attr & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+  NRegistry::CKey key;
+  UInt32 enabled=1;
+  if (!key.Open(HKEY_CURRENT_USER,L"" NSFWZIP_REGISTRY,KEY_QUERY_VALUE))
+    key.GetValue_UInt32_IfOk(L"MenuPreview",enabled);
+  if (!enabled) return false;
+
+  GUID id;
+  wchar_t name[48];
+  if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id,name,48)) return false;
+  UString mapping=L"Local\\NSFWZipPreview-";
+  mapping+=name;
+  UString exe=Get7zFmPath();
+  UString cmd=L"\"";
+  cmd+=exe; cmd+=L"\" --menu-preview "; cmd+=mapping;
+  HANDLE h=CreateFileMappingW(INVALID_HANDLE_VALUE,NULL,PAGE_READWRITE,0,sizeof(info),mapping);
+  if (!h) return false;
+  if (GetLastError()==ERROR_ALREADY_EXISTS) {CloseHandle(h);return false;}
+  NPreview::Request *shared=(NPreview::Request *)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(info));
+  bool ok=false;
+  if (shared) {
+    wcscpy_s(shared->path,path.Ptr());
+    STARTUPINFOW si={}; si.cb=sizeof(si);
+    PROCESS_INFORMATION pi={};
+    if (CreateProcessW(exe,cmd.GetBuf(),NULL,NULL,FALSE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi)) {
+      CloseHandle(pi.hThread);
+      DWORD code=1;
+      if (WaitForSingleObject(pi.hProcess,350)==WAIT_OBJECT_0) {
+        if (GetExitCodeProcess(pi.hProcess,&code) && !code && shared->shown<=NPreview::MaxRows) {
+          info=*shared;
+          ok=true;
+        }
+      } else TerminateProcess(pi.hProcess,1);
+      CloseHandle(pi.hProcess);
+    }
+    UnmapViewOfFile(shared);
+  }
+  CloseHandle(h);
+  return ok;
+}
+
 static unsigned LayoutId(const CZipContextMenu::CCommandMapItem &item)
 {
   if (item.ExtractAction >= 0) return (unsigned)item.ExtractAction;
@@ -686,6 +740,46 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU menu, UINT pos, UINT first, U
       else cleanup.Disable();
       sep=false;
       any=true;
+    }
+    if (!l && any && !_isMenuForFM && _fileNames.Size()==1 &&
+        !(flags & (CMF_DEFAULTONLY|CMF_VERBSONLY)) &&
+        last-first+1-_commandMap.Size() >= NPreview::MaxRows+1) {
+      NPreview::Request info={};
+      if (ReadArchivePreview(_fileNames.Front(),info)) {
+        const bool zh=g_LangID.IsEqualTo_Ascii_NoCase("zh-cn");
+        wchar_t summary[160];
+        const wchar_t *units[]={L"B",L"KB",L"MB",L"GB",L"TB"};
+        unsigned unit=0;
+        double bytes=(double)info.bytes;
+        while (unit<4 && bytes>=1024) {bytes/=1024;++unit;}
+        swprintf_s(summary,L"%s · %u %s · %.1f %s",zh?L"压缩包内容":L"Archive contents",
+            info.files,zh?L"个文件":L"files",bytes,units[unit]);
+        InsertMenuW(target,index++,MF_BYPOSITION|MF_SEPARATOR,0,NULL);
+        for (unsigned row=0;row<=info.shown;row++) {
+          CCommandMapItem cmi;
+          cmi.CommandInternalID=kOpen;
+          cmi.Verb="NSFWZip.Preview.";
+          cmi.Verb.Add_UInt32(row);
+          if (!row) cmi.UserString=summary;
+          else {
+            cmi.UserString=L"    ";
+            cmi.UserString+=info.lines[row-1];
+          }
+          if (!row && info.more) cmi.UserString+=L"  …";
+          if (!row && !info.files && info.folders)
+            cmi.UserString=zh?L"压缩包内容 · 仅文件夹":L"Archive contents · Folders only";
+          if (!row && info.files+info.folders==0)
+            cmi.UserString=zh?L"空压缩包":L"Empty archive";
+          _commandMap.Add(cmi);
+          MENUITEMINFOW preview={};
+          preview.cbSize=sizeof(preview);
+          preview.fMask=MIIM_ID|MIIM_STRING|MIIM_CHECKMARKS;
+          preview.dwTypeData=cmi.UserString.GetBuf();
+          preview.wID=first+_commandMap.Size()-1;
+          preview.hbmpUnchecked=settings.MenuIcons.Val?_bitmap:NULL;
+          if (!InsertMenuItemW(target,index++,TRUE,&preview)) return RETURN_WIN32_LastError_AS_HRESULT();
+        }
+      }
     }
   }
   return (HRESULT)_commandMap.Size();

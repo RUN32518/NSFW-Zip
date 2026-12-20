@@ -1,4 +1,4 @@
-NSFW-Zip 1.0.0  |  Windows x64
+NSFW-Zip 1.1.0  |  Windows x64
 简体中文 · English below
 
 第一次使用
@@ -6,6 +6,21 @@ NSFW-Zip 1.0.0  |  Windows x64
   双击已关联的压缩包可以浏览内容。在根目录不选择任何项目或全选，
   点「提取」并选择解压方式。只选择部分文件时使用普通提取。
   在资源管理器中右键点压缩包，可直接从 NSFW-Zip 子菜单解压。
+
+预览压缩包和连续看图
+  在「工具 → 选项 → 预览」中设置。默认开启右键预览，图像查看器
+  默认跟随 Windows 的文件关联。也可以选择「使用其他程序」并指定 EXE。
+  右键单个本地压缩包，显示文件总数、解压后大小和最多六项内容。
+  仅有一个外层目录时，显示其中的文件路径。点任意一行打开压缩包。
+  网络路径、脱机文件、文件名加密或读取超时时可能不显示预览。
+
+  双击包内图片，再用查看器的上一张和下一张浏览。Honeyview 可直接
+  读取部分未加密的压缩包。其他情况会将包内图片（包括子目录）临时
+  提取到同一目录，按文件名排序时可按编号浏览。支持的格式和翻页
+  行为取决于查看器。数量超过 5000 张或总量超过 512 MiB 时先询问。
+  临时文件包含解密后的图片。请保留文件管理器窗口直至看图结束。
+  正常关闭查看器后会清理临时目录。复用已有窗口时可能保留到文件
+  管理器退出。预览时的编辑不会写回原包。
 
 假设「作品.zip」里只有「旧名\相册\01.jpg」
   自动解压          旧名\相册\01.jpg
@@ -50,6 +65,22 @@ Run NSFW-Zip.exe after installation or extract the entire portable ZIP first.
 Open an archive at its root, select all items or none, then choose Extract.
 Partial selections use ordinary extraction. Quick actions are available in
 the NSFW-Zip context menu. Customize both levels in Tools > Options.
+
+Tools > Options > Preview controls the context menu and image viewer.
+Right-click a local archive to see file count, unpacked size and up to six
+entries. Click any row to open the archive. Network paths, offline files,
+encrypted headers and slow reads may have no preview.
+
+Double-click an image and use the viewer's previous and next commands.
+Windows file associations are used by default. You may choose another EXE.
+Honeyview can read some unencrypted archives directly. Otherwise, images
+from the archive and its subfolders are prepared in a temporary folder.
+Sort by name in the viewer for numbered order. The viewer determines which
+formats and navigation commands work. Above 5000 images or 512 MiB you
+will be asked to confirm. Temporary images are unencrypted. Keep the file
+manager open while browsing. Cleanup normally runs when the viewer closes
+or, for reused viewer windows, when the file manager exits. Edits to these
+temporary files are not written back to the archive.
 
 Auto Extract keeps a single top-level item and groups multiple items in a
 folder named after the archive. Extract and Rename replaces the outer folder.

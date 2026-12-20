@@ -12,9 +12,11 @@ LFLAGS = $(LFLAGS) /DELAYLOAD:mpr.dll
 LIBS = $(LIBS) delayimp.lib
 !ENDIF
 
-LIBS = $(LIBS) crypt32.lib
+LIBS = $(LIBS) crypt32.lib shlwapi.lib
 FM_OBJS = \
   $O\Desktop.obj \
+  $O\ArchivePreview.obj \
+  $O\ImagePreview.obj \
   $O\Vault.obj \
   $O\App.obj \
   $O\BrowseDialog.obj \

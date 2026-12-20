@@ -68,3 +68,9 @@ python -X utf8 tests/benchmark-release.py
 ```
 
 插件测试另需 [上游 26.06 源码归档](https://github.com/ip7z/7zip/releases/tag/26.06) 中的 `7z2606-src.7z`，放在 `build` 后执行 `.\scripts\test-plugins.ps1`。脚本先验证固定哈希，再在临时目录编译测试格式及方法，测试插件不会打入发行包。
+
+## 预览测试
+
+先执行 `.\scripts\build-desktop.ps1 -Portable`，再运行 `.\scripts\test-preview.ps1`。脚本使用隔离的便携配置和自动生成的样本，检查右键菜单、图标、排序、加密文件名和异常压缩包。图片测试在独立的源码副本中运行，检查 ZIP、固实 7z 和加密 7z 的临时图片内容、重名和起始位置。它不会注册扩展或启动外部查看器。
+
+手动测试时可自制一个包含 1.jpg、2.png、10.bmp、nested/5.png 和说明.txt 的 ZIP。在默认查看器为 Honeyview 的环境下双击 2.png，向后翻两张应看到 10.bmp 和 nested/5.png。再用支持目录翻页的其他查看器检查临时图片及退出后的清理。
