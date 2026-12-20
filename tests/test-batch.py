@@ -124,7 +124,8 @@ def editor(sample):
         assert len([s for s in labels() if '并删除' in s])==8
         assert "自动解压并删除" in labels()
         on(6350)
-        assert labels()==[menu_title+' ▶']
+        assert len(labels())==3 and labels()[0]==menu_title+' ▶'
+        assert labels()[1].startswith('─') and labels()[2]=="压缩文件预览"
         on(6354)
         assert labels()[0]==menu_title+' ▶'
         on(6357)
@@ -145,6 +146,8 @@ def editor(sample):
         time.sleep(.1)
         both=menu(sample)
         assert both[0][2]=="NSFWZipOpen" and both[1][1]==menu_title and both[2][1]=='--',both
+        assert any(l=='0' and v=='NSFWZip.Preview.0' for l,_,v in both),both
+        assert any(l=='1' and v=='NSFWZip.SubPreview.0' for l,_,v in both),both
         for l in ('0','1'):
             assert len([a for a,b,vv in both if a==l and '并删除' in b])==8
         on(6351)

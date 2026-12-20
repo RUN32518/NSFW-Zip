@@ -8,8 +8,10 @@ NSFW-Zip 1.1.0  |  Windows x64
   在资源管理器中右键点压缩包，可直接从 NSFW-Zip 子菜单解压。
 
 预览压缩包和连续看图
-  在「工具 → 选项 → 预览」中设置。默认开启右键预览，图像查看器
-  默认跟随 Windows 的文件关联。也可以选择「使用其他程序」并指定 EXE。
+  在「工具 → 选项 → 右键菜单」中勾选或移动「压缩文件预览」。
+  一级和二级菜单分别设置，默认仅在一级显示。
+  在「工具 → 选项 → 预览」中设置图像查看器，默认跟随 Windows
+  文件关联。也可以选择「使用其他程序」并指定 EXE。
   右键单个本地压缩包，显示文件总数、解压后大小和最多六项内容。
   仅有一个外层目录时，显示其中的文件路径。点任意一行打开压缩包。
   网络路径、脱机文件、文件名加密或读取超时时可能不显示预览。
@@ -66,7 +68,9 @@ Open an archive at its root, select all items or none, then choose Extract.
 Partial selections use ordinary extraction. Quick actions are available in
 the NSFW-Zip context menu. Customize both levels in Tools > Options.
 
-Tools > Options > Preview controls the context menu and image viewer.
+In Tools > Options > Context Menu, enable or move Archive preview on
+either menu level. The top level is enabled by default.
+Choose your image viewer in Tools > Options > Preview.
 Right-click a local archive to see file count, unpacked size and up to six
 entries. Click any row to open the archive. Network paths, offline files,
 encrypted headers and slow reads may have no preview.

@@ -43,13 +43,12 @@ class CPreviewPage: public NControl::CPropertyPage
   bool OnInit() Z7_override
   {
     using namespace NDesk;
-    SetItemText(IDC_MENU_PREVIEW,Tr(L"右键单个压缩包时显示内容预览",L"Show archive contents in the context menu"));
+    SetItemText(IDT_MENU_PREVIEW,Tr(L"请在“右键菜单”中设置“压缩文件预览”。",L"Configure Archive preview on the Context Menu tab."));
     SetItemText(IDT_VIEWER,Tr(L"图像查看器",L"Image viewer"));
     SetItemText(IDC_VIEW_SYSTEM,Tr(L"使用 Windows 默认的图像查看器",L"Use the Windows default for each image type"));
     SetItemText(IDC_VIEW_OTHER,Tr(L"使用其他程序：",L"Use another program:"));
     SetItemText(IDT_VIEW_NOTE,Tr(L"双击包内图片即可连续浏览。Honeyview 可直接读取支持的压缩包，其他情况会在临时目录中准备图片。",
         L"Double-click an image to browse the archive. Honeyview can read supported archives directly. Other cases use a temporary folder for images."));
-    CheckButton(IDC_MENU_PREVIEW,Read(L"MenuPreview",1)!=0);
     CheckButton(Read(L"UseImageViewer")?IDC_VIEW_OTHER:IDC_VIEW_SYSTEM,true);
     SetItemText(IDE_VIEW_PATH,ViewerPath());
     EnablePath();
@@ -68,7 +67,7 @@ class CPreviewPage: public NControl::CPropertyPage
       return true;
     }
     if (ready && ((id==IDE_VIEW_PATH && code==EN_CHANGE) ||
-        ((id==IDC_MENU_PREVIEW || id==IDC_VIEW_SYSTEM || id==IDC_VIEW_OTHER) && code==BN_CLICKED))) {
+        ((id==IDC_VIEW_SYSTEM || id==IDC_VIEW_OTHER) && code==BN_CLICKED))) {
       EnablePath();
       Changed();
     }
@@ -86,8 +85,7 @@ class CPreviewPage: public NControl::CPropertyPage
       MessageBoxW(*this,Tr(L"请选择有效的查看器程序。",L"Choose a valid viewer executable."),L"NSFW-Zip",MB_ICONWARNING);
       return PSNRET_INVALID_NOCHANGEPAGE;
     }
-    if (!SaveViewerPath(path) || !Save(L"UseImageViewer",custom) ||
-        !Save(L"MenuPreview",IsButtonCheckedBool(IDC_MENU_PREVIEW))) {
+    if (!SaveViewerPath(path) || !Save(L"UseImageViewer",custom)) {
       MessageBoxW(*this,Tr(L"无法保存预览设置。",L"Could not save preview settings."),L"NSFW-Zip",MB_ICONERROR);
       return PSNRET_INVALID_NOCHANGEPAGE;
     }

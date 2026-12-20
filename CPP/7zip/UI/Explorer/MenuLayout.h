@@ -6,7 +6,14 @@
 // Stable layout IDs, independent of Shell command offsets and translated text.
 namespace NLayout {
 enum { Open=16, OpenAs, Test, Add, Email, Seven, SevenEmail, Zip, ZipEmail,
-       Hash, Root, Count, Sep=254, Limit=80 };
+       Hash, Root, Preview, Count, Sep=254, Limit=80 };
+// Root keeps its original ID. Only the top-level editor can list it.
+inline UInt32 All(unsigned level) {
+  return ((1u<<Count)-1) & ~(level ? (1u<<Root) : 0u);
+}
+inline unsigned ListKey(unsigned index,unsigned level) {
+  return level && index>=Root ? index+1 : index;
+}
 inline UInt32 OldFlag(unsigned id) {
   const unsigned bits[]={0,1,2,0,0,0,0,0,0,0,0,0,0,0,0,0,5,6,4,8,10,9,11,12,13,31};
   return id>=Root || (id>=3 && id<16) ? 0 : (UInt32)1<<bits[id];
@@ -20,7 +27,7 @@ struct Level {
     if (on) enabled|=(UInt32)1<<id;
     else enabled&=~((UInt32)1<<id);
   }
-  bool Valid(unsigned level) const {
+  bool Valid(unsigned level,bool legacy=false) const {
     if (size>Limit) return false;
     UInt32 seen=0;
     for (unsigned i=0;i<size;i++) {
@@ -29,7 +36,23 @@ struct Level {
       if (id>=Count || (seen & (1u<<id))) return false;
       seen|=1u<<id;
     }
-    return seen==((1u<<(Count-level))-1) && !(enabled & ~seen);
+    const UInt32 expected=All(level) & ~(legacy ? (1u<<Preview) : 0u);
+    return seen==expected && !(enabled & ~seen);
+  }
+  void AppendPreview(bool on) {
+    // The previous editor could save redundant separators. Compact only
+    // those when a full legacy layout needs room for the new command.
+    if (size>Limit-2) {
+      unsigned out=0;
+      for (unsigned i=0;i<size;i++) {
+        if (order[i]==Sep && (!out || order[out-1]==Sep)) continue;
+        order[out++]=order[i];
+      }
+      size=out;
+    }
+    if (size && order[size-1]!=Sep) order[size++]=Sep;
+    order[size++]=Preview;
+    Set(Preview,on);
   }
   UInt32 Flags() const {
     UInt32 f=0;
@@ -42,9 +65,16 @@ struct Layout {
   void Load(UInt32 old,bool cascade) {
     NWindows::NRegistry::CKey h;
     DWORD type=0,n=sizeof(*this);
+    UInt32 showPreview=1;
     if (!h.Open(HKEY_CURRENT_USER,L"" NSFWZIP_REGISTRY,KEY_QUERY_VALUE)) {
       LONG err=RegQueryValueExW(h,L"MenuLayout1",NULL,&type,(BYTE*)this,&n);
       if (!err && type==REG_BINARY && n==sizeof(*this) && levels[0].Valid(0) && levels[1].Valid(1)) return;
+      h.GetValue_UInt32_IfOk(L"MenuPreview",showPreview);
+      if (!err && type==REG_BINARY && n==sizeof(*this) && levels[0].Valid(0,true) && levels[1].Valid(1,true)) {
+        levels[0].AppendPreview(showPreview!=0);
+        levels[1].AppendPreview(false);
+        return;
+      }
     }
     const Byte defaults[]={Root,Open,OpenAs,0,8,1,9,2,10,Sep,3,11,4,12,5,13,6,14,7,15,Sep,
                            Test,Add,Email,Seven,SevenEmail,Zip,ZipEmail,Hash};
@@ -63,6 +93,7 @@ struct Layout {
         }
         v.Set(id,on);
       }
+      v.AppendPreview(!l && showPreview!=0);
     }
   }
   bool Save() const {
@@ -79,6 +110,7 @@ inline UString Label(unsigned id,bool zh,const UString &target) {
 #ifdef NSFWZIP_PORTABLE
   if (id==Root) return UString(L"NSFW-Zip Portable ▶");
 #endif
+  if (id==Preview) return UString(zh?L"压缩文件预览":L"Archive preview");
   if (id==Sep) return UString(L"────────────────");
   const unsigned k=id>=8?id-8:id;
   UString s((zh?cn:en)[k]);

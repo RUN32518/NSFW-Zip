@@ -50,7 +50,7 @@ static bool List(Request &r)
   UInt32 count = 0;
   if (!arc || arc->GetNumberOfItems(&count) != S_OK || count > 1000000) return false;
   Sample roots, inside;
-  r.files = r.folders = r.shown = 0;
+  r.files = r.folders = r.shown = r.directoryMask = 0;
   r.bytes = 0;
   for (UInt32 i=0; i<count; ++i) {
     bool dir = false;
@@ -79,9 +79,20 @@ static bool List(Request &r)
   r.more=sample.more?1:0;
   r.folders=(unsigned)std::count_if(roots.values.begin(),roots.values.end(),[](const std::wstring &s){return s.back()==L'\\';});
   for (const auto &s:sample.values) {
-    // Escape menu mnemonics and prevent text from injecting shortcuts or line breaks.
+    const bool isDir=s.back()==L'\\';
+    if (isDir) r.directoryMask|=1u<<r.shown;
+    wchar_t *ext=r.extensions[r.shown];
+    ext[0]=0;
+    const size_t dot=s.find_last_of(L".\\");
+    if (!isDir && dot!=std::wstring::npos && s[dot]==L'.' && dot+1<s.size() &&
+        s.size()-dot<ARRAYSIZE(r.extensions[0]) &&
+        s.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_+-",dot+1)==std::wstring::npos)
+      wcscpy_s(ext,ARRAYSIZE(r.extensions[0]),s.c_str()+dot);
+    // Retain internal path separators, but don't display the folder marker.
+    const size_t length=s.size()-(isDir?1:0);
     std::wstring line;
-    for (wchar_t c : s) {
+    for (size_t i=0;i<length;i++) {
+      wchar_t c=s[i];
       if (line.size() >= 52) {
         if (line.back()>=0xd800 && line.back()<=0xdbff) line.pop_back();
         line += L"…";break;

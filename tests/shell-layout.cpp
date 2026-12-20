@@ -71,6 +71,8 @@ int wmain(int argc,wchar_t **argv) {
   CHECK(SUCCEEDED(init->Initialize(nullptr,data.Get(),nullptr)));
   CHECK(SUCCEEDED(init.As(&context)));
   HMENU menu=CreatePopupMenu(), child=NULL;
+  // Explorer puts "Open with" directly after the extension on Windows 10.
+  CHECK(AppendMenuW(menu,MF_STRING,1000,L"Open with"));
   HRESULT hr=context->QueryContextMenu(menu,0,1,999,CMF_NORMAL);
   CHECK(SUCCEEDED(hr));
   int action=-1;
@@ -91,10 +93,38 @@ int wmain(int argc,wchar_t **argv) {
         wprintf(L"%d|--|\n",level);
         continue;
       }
+      if (mi.wID==1000) {
+        CHECK(level==0 && i==GetMenuItemCount(m)-1);
+        continue;
+      }
       lastSeparator=false;
-      if (logo) CHECK(Pixels(mi.hbmpUnchecked)==expected);
       CHECK(mi.wID>0 && mi.wID<=HRESULT_CODE(hr));
       context->GetCommandString(mi.wID-1,GCS_VERBW,nullptr,(LPSTR)verb,512);
+      if (logo) {
+        const wchar_t *row=wcsstr(verb,L"Preview.");
+        const auto actual=Pixels(mi.hbmpUnchecked);
+        if (!row || !wcscmp(row,L"Preview.0")) CHECK(actual==expected);
+        else {
+          CHECK(!actual.empty() && actual!=expected);
+          const bool dir=!wcscmp(name,L"nested") || !wcscmp(name,L"新建文件夹");
+          const wchar_t *suffix=wcsrchr(name,L'.');
+          // This fixture's long image name is truncated before the extension.
+          if (!wcsncmp(name,L"LongPhoto",9)) suffix=L".jpg";
+          if (dir || suffix) {
+            std::wstring sample=L"probe";
+            if (!dir) sample+=suffix;
+            SHFILEINFOW icon={};
+            CHECK(SHGetFileInfoW(sample.c_str(),dir?FILE_ATTRIBUTE_DIRECTORY:FILE_ATTRIBUTE_NORMAL,
+                &icon,sizeof(icon),SHGFI_USEFILEATTRIBUTES|SHGFI_ICON|SHGFI_SMALLICON));
+            ICONINFO ii={};
+            CHECK(GetIconInfo(icon.hIcon,&ii));
+            CHECK(actual==Pixels(ii.hbmColor));
+            DeleteObject(ii.hbmColor);
+            DeleteObject(ii.hbmMask);
+            DestroyIcon(icon.hIcon);
+          }
+        }
+      }
       wprintf(L"%d|%s|%s\n",level,name,verb);
       if (wcscmp(name,L"NSFW-Zip")==0 || wcscmp(name,L"NSFW-Zip Portable")==0) child=mi.hSubMenu;
       if (argc==4 && *verb && wcscmp(verb,argv[3])==0 && !mi.hSubMenu) action=(int)mi.wID-1;

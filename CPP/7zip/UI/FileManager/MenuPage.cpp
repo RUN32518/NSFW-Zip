@@ -49,9 +49,10 @@ void CMenuPage::LoadLevel()
   ListView_DeleteAllItems((HWND)_listView);
   const bool zh=g_LangID.IsEqualTo_Ascii_NoCase("zh-cn");
   for (unsigned i=0;i<NLayout::Count-_level;i++) {
-    UString label=NLayout::Label(i,zh,UString(zh?L"作品\\":L"Archive\\"));
+    const unsigned key=NLayout::ListKey(i,_level);
+    UString label=NLayout::Label(key,zh,UString(zh?L"作品\\":L"Archive\\"));
     _listView.InsertItem(i,label);
-    _listView.SetCheckState(i,_layout.levels[_level].Has(i));
+    _listView.SetCheckState(i,_layout.levels[_level].Has(key));
   }
   _listView.SetColumnWidthAuto(0);
   // Use the actual checkbox list row height, including the DPI-scaled state icon.
@@ -101,7 +102,7 @@ bool CMenuPage::EditLevel(unsigned id)
   const int n=(int)SendMessageW(box,LB_GETCOUNT,0,0);
   unsigned ix=sel<0?v.size:(unsigned)SendMessageW(box,LB_GETITEMDATA,(WPARAM)sel,0);
   if (id==6354 || id==6355) {
-    v.enabled=id==6354?(1u<<(NLayout::Count-_level))-1:0;
+    v.enabled=id==6354?NLayout::All(_level):0;
     LoadLevel();
   }
   else if (id==6358) {
@@ -445,7 +446,7 @@ bool CMenuPage::OnItemChanged(const NMLISTVIEW *info)
     if (oldState != newState)
     {
       if (info->iItem<0 || (unsigned)info->iItem>=NLayout::Count-_level) return true;
-      _layout.levels[_level].Set((unsigned)info->iItem,newState==INDEXTOSTATEIMAGEMASK(2));
+      _layout.levels[_level].Set(NLayout::ListKey((unsigned)info->iItem,_level),newState==INDEXTOSTATEIMAGEMASK(2));
       Preview();
       _flags_Changed = true;
       Changed();

@@ -152,6 +152,7 @@ private:
   CObjectVector<CCommandMapItem> _commandMap_Cur;
 
   HBITMAP _bitmap;
+  CRecordVector<HBITMAP> _previewBitmaps;
   UInt32 _writeZone;
   CBoolPair _elimDup;
 

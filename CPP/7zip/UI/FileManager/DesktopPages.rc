@@ -24,7 +24,7 @@ END
 IDD_PREVIEW_OPTIONS MY_PAGE
 CAPTION "Preview"
 BEGIN
-  MY_CONTROL_CHECKBOX ("Show archive contents in the context menu", IDC_MENU_PREVIEW, m, m, xc)
+  LTEXT "Configure Archive preview on the Context Menu tab.", IDT_MENU_PREVIEW, m, m, xc, 18
   GROUPBOX "Image viewer", IDT_VIEWER, m, m + 22, xc, 110
   CONTROL "Windows default", IDC_VIEW_SYSTEM, MY_AUTORADIOBUTTON_GROUP | WS_TABSTOP, m + 10, m + 36, xc - 20, 10
   CONTROL "Other program", IDC_VIEW_OTHER, MY_AUTORADIOBUTTON | WS_TABSTOP, m + 10, m + 52, xc - 20, 10

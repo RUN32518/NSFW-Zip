@@ -3,6 +3,7 @@
 
 #include "StdAfx.h"
 #include <stdio.h>
+#include <shellapi.h>
 #include "../../../../C/NsfwZip.h"
 
 #include "../../../Common/ComTry.h"
@@ -186,6 +187,7 @@ CZipContextMenu::~CZipContextMenu()
   ODS("== ~CZipContextMenu");
   if (_bitmap)
     DeleteObject(_bitmap);
+  FOR_VECTOR (i,_previewBitmaps) DeleteObject(_previewBitmaps[i]);
   InterlockedDecrement(&g_DllRefCount);
 }
 
@@ -380,12 +382,9 @@ RESOLUTION
   pop-up menu  item in the wID member of the MENUITEMINFO structure.
 */
 
-// Load the small, two-row artwork from the same multiresolution icon
-// that supplies the application title bar. GetIconInfo returns owned bitmaps.
-static HBITMAP LoadMenuLogo()
+// The menu object owns the returned bitmap.
+static HBITMAP TakeIconBitmap(HICON icon)
 {
-  const HICON icon = (HICON)LoadImageW(g_hInstance, MAKEINTRESOURCEW(IDI_ICON),
-      IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
   if (!icon)
     return NULL;
   ICONINFO info = {};
@@ -396,6 +395,25 @@ static HBITMAP LoadMenuLogo()
   if (info.hbmMask)
     DeleteObject(info.hbmMask);
   return info.hbmColor;
+}
+
+static HBITMAP LoadMenuLogo()
+{
+  return TakeIconBitmap((HICON)LoadImageW(g_hInstance, MAKEINTRESOURCEW(IDI_ICON),
+      IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
+}
+
+// Query only a synthetic name, never a path from inside an archive.
+static HBITMAP LoadPreviewIcon(const NPreview::Request &info, unsigned i)
+{
+  SHFILEINFOW result={};
+  const bool folder=(info.directoryMask & (1u<<i))!=0;
+  wchar_t name[32]=L"item";
+  if (!folder) wcscat_s(name,info.extensions[i]);
+  if (!SHGetFileInfoW(name,folder?FILE_ATTRIBUTE_DIRECTORY:FILE_ATTRIBUTE_NORMAL,
+          &result,sizeof(result),SHGFI_USEFILEATTRIBUTES|SHGFI_ICON|SHGFI_SMALLICON))
+    return NULL;
+  return TakeIconBitmap(result.hIcon);
 }
 
 static void MyInsertMenu(CMenu &menu, unsigned pos, UINT id, const UString &s, HBITMAP bitmap)
@@ -617,12 +635,6 @@ static bool ReadArchivePreview(const UString &path,NPreview::Request &info)
     return false;
   const DWORD attr=GetFileAttributesW(path);
   if (attr & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_REPARSE_POINT)) return false;
-  NRegistry::CKey key;
-  UInt32 enabled=1;
-  if (!key.Open(HKEY_CURRENT_USER,L"" NSFWZIP_REGISTRY,KEY_QUERY_VALUE))
-    key.GetValue_UInt32_IfOk(L"MenuPreview",enabled);
-  if (!enabled) return false;
-
   GUID id;
   wchar_t name[48];
   if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id,name,48)) return false;
@@ -682,6 +694,9 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU menu, UINT pos, UINT first, U
   CMenu nested;
   if (!nested.CreatePopup()) return E_FAIL;
   CMenuDestroyer cleanup(nested);
+  NPreview::Request info={};
+  HBITMAP icons[NPreview::MaxRows]={};
+  bool queried=false,havePreview=false;
   for (int l=root?1:0;l>=0;l--)
   {
     const NLayout::Level &level=layout.levels[l];
@@ -696,12 +711,65 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU menu, UINT pos, UINT first, U
     if (end>last-first+1) { _commandMap.Clear(); return 0; }
     HMENU target=l?(HMENU)nested:menu;
     UINT index=l?0:pos;
-    bool any=false,sep=false;
+    bool any=false,sep=false,lastPreview=false;
     for (unsigned i=0;i<level.size;i++)
     {
       const unsigned key=level.order[i];
       if (key==NLayout::Sep) { sep=any; continue; }
       if (!level.Has(key)) continue;
+      if (key==NLayout::Preview)
+      {
+        if (_isMenuForFM || _dropMode || _fileNames.Size()!=1 ||
+            (flags & (CMF_DEFAULTONLY|CMF_VERBSONLY))) continue;
+        if (!queried) {
+          queried=true;
+          havePreview=ReadArchivePreview(_fileNames.Front(),info);
+          if (havePreview && settings.MenuIcons.Val) {
+            for (unsigned j=0;j<info.shown;j++) {
+              icons[j]=LoadPreviewIcon(info,j);
+              if (icons[j]) _previewBitmaps.Add(icons[j]);
+            }
+          }
+        }
+        if (!havePreview || (UInt64)_commandMap.Size()+info.shown+(l?2:1)>(UInt64)last-first+1)
+          continue;
+        const bool zh=g_LangID.IsEqualTo_Ascii_NoCase("zh-cn");
+        wchar_t summary[160];
+        const wchar_t *units[]={L"B",L"KB",L"MB",L"GB",L"TB"};
+        unsigned unit=0;
+        double bytes=(double)info.bytes;
+        while (unit<4 && bytes>=1024) {bytes/=1024;++unit;}
+        swprintf_s(summary,L"%s · %u %s · %.1f %s",NLayout::Label(NLayout::Preview,zh,UString()).Ptr(),
+            info.files,zh?L"个文件":L"files",bytes,units[unit]);
+        if (sep) InsertMenuW(target,index++,MF_BYPOSITION|MF_SEPARATOR,0,NULL);
+        for (unsigned row=0;row<=info.shown;row++) {
+          CCommandMapItem cmi;
+          cmi.CommandInternalID=kOpen;
+          cmi.Verb=l?"NSFWZip.SubPreview.":"NSFWZip.Preview.";
+          cmi.Verb.Add_UInt32(row);
+          if (!row) cmi.UserString=summary;
+          else {
+            cmi.UserString=info.lines[row-1];
+          }
+          if (!row && info.more) cmi.UserString+=L"  …";
+          if (!row && !info.files && info.folders)
+            cmi.UserString=zh?L"压缩文件预览 · 仅文件夹":L"Archive preview · Folders only";
+          if (!row && info.files+info.folders==0)
+            cmi.UserString=zh?L"空压缩包":L"Empty archive";
+          _commandMap.Add(cmi);
+          MENUITEMINFOW preview={};
+          preview.cbSize=sizeof(preview);
+          preview.fMask=MIIM_ID|MIIM_STRING|MIIM_CHECKMARKS;
+          preview.dwTypeData=cmi.UserString.GetBuf();
+          preview.wID=first+_commandMap.Size()-1;
+          if (settings.MenuIcons.Val)
+            preview.hbmpUnchecked=row?icons[row-1]:_bitmap;
+          if (!InsertMenuItemW(target,index++,TRUE,&preview)) return RETURN_WIN32_LastError_AS_HRESULT();
+        }
+        lastPreview=any=true;
+        sep=false;
+        continue;
+      }
       MENUITEMINFOW mi={};
       mi.cbSize=sizeof(mi);
       wchar_t label[1024];
@@ -738,49 +806,14 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU menu, UINT pos, UINT first, U
       if (!InsertMenuItemW(target,index++,TRUE,&mi)) return RETURN_WIN32_LastError_AS_HRESULT();
       if (at>=0) RemoveMenu(available,(UINT)at,MF_BYPOSITION);
       else cleanup.Disable();
+      lastPreview=false;
       sep=false;
       any=true;
     }
-    if (!l && any && !_isMenuForFM && _fileNames.Size()==1 &&
-        !(flags & (CMF_DEFAULTONLY|CMF_VERBSONLY)) &&
-        last-first+1-_commandMap.Size() >= NPreview::MaxRows+1) {
-      NPreview::Request info={};
-      if (ReadArchivePreview(_fileNames.Front(),info)) {
-        const bool zh=g_LangID.IsEqualTo_Ascii_NoCase("zh-cn");
-        wchar_t summary[160];
-        const wchar_t *units[]={L"B",L"KB",L"MB",L"GB",L"TB"};
-        unsigned unit=0;
-        double bytes=(double)info.bytes;
-        while (unit<4 && bytes>=1024) {bytes/=1024;++unit;}
-        swprintf_s(summary,L"%s · %u %s · %.1f %s",zh?L"压缩包内容":L"Archive contents",
-            info.files,zh?L"个文件":L"files",bytes,units[unit]);
-        InsertMenuW(target,index++,MF_BYPOSITION|MF_SEPARATOR,0,NULL);
-        for (unsigned row=0;row<=info.shown;row++) {
-          CCommandMapItem cmi;
-          cmi.CommandInternalID=kOpen;
-          cmi.Verb="NSFWZip.Preview.";
-          cmi.Verb.Add_UInt32(row);
-          if (!row) cmi.UserString=summary;
-          else {
-            cmi.UserString=L"    ";
-            cmi.UserString+=info.lines[row-1];
-          }
-          if (!row && info.more) cmi.UserString+=L"  …";
-          if (!row && !info.files && info.folders)
-            cmi.UserString=zh?L"压缩包内容 · 仅文件夹":L"Archive contents · Folders only";
-          if (!row && info.files+info.folders==0)
-            cmi.UserString=zh?L"空压缩包":L"Empty archive";
-          _commandMap.Add(cmi);
-          MENUITEMINFOW preview={};
-          preview.cbSize=sizeof(preview);
-          preview.fMask=MIIM_ID|MIIM_STRING|MIIM_CHECKMARKS;
-          preview.dwTypeData=cmi.UserString.GetBuf();
-          preview.wID=first+_commandMap.Size()-1;
-          preview.hbmpUnchecked=settings.MenuIcons.Val?_bitmap:NULL;
-          if (!InsertMenuItemW(target,index++,TRUE,&preview)) return RETURN_WIN32_LastError_AS_HRESULT();
-        }
-      }
-    }
+    // Keep Explorer's "Open with" separate without doubling a system separator.
+    if (!l && lastPreview && (index>=(UINT)GetMenuItemCount(target) ||
+        !(GetMenuState(target,index,MF_BYPOSITION)&MF_SEPARATOR)))
+      InsertMenuW(target,index,MF_BYPOSITION|MF_SEPARATOR,0,NULL);
   }
   return (HRESULT)_commandMap.Size();
   COM_TRY_END

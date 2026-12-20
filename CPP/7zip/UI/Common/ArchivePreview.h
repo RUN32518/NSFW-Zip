@@ -9,6 +9,9 @@ struct Request {
   UInt64 bytes;
   unsigned shown;
   wchar_t lines[MaxRows][80];
+  // Type information is independent of display truncation and menu escaping.
+  unsigned directoryMask;
+  wchar_t extensions[MaxRows][20];
 };
 int ReadMenu(const UString &mapping);
 }

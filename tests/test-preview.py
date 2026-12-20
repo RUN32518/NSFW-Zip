@@ -20,7 +20,7 @@ def run(lab):
     config = app / 'Config'
     config.mkdir()
 
-    def configure(enabled, language='zh-cn'):
+    def configure(enabled, language='zh-cn', layout=None):
         hive = ctypes.c_void_p()
         status = REG.RegLoadAppKeyW(str(config / 'Settings.dat'), ctypes.byref(hive),
                                     winreg.KEY_ALL_ACCESS, 0, 0)
@@ -31,18 +31,26 @@ def run(lab):
                 winreg.SetValueEx(key, 'Lang', 0, winreg.REG_SZ, language)
                 if enabled is not None:
                     winreg.SetValueEx(key, 'MenuPreview', 0, winreg.REG_DWORD, enabled)
+                if layout is not None:
+                    winreg.SetValueEx(key, 'MenuLayout1', 0, winreg.REG_BINARY, layout)
                 with winreg.CreateKey(key, 'Options') as options:
                     winreg.SetValueEx(options, 'MenuIcons', 0, winreg.REG_DWORD, 1)
         finally:
             REG.RegCloseKey(hive)
 
-    def menu(path):
+    def menu(path, raw=False):
         before = path.read_bytes()
         result = subprocess.check_output([PROBE, app / 'NSFW-ZipShell.dll', path,
                                           '--check-logo'], encoding='utf-8', timeout=5)
         assert before == path.read_bytes()
         assert 'NSFWZipOpen' in result, result
-        rows = [r for r in result.splitlines() if '|NSFWZip.Preview.' in r]
+        if raw:
+            return result.splitlines()
+        top = [r for r in result.splitlines() if r.startswith('0|')]
+        rows = [r for r in top if '|NSFWZip.Preview.' in r]
+        if rows:
+            assert top[-1] == '0|--|' and top[-2] == rows[-1], top
+            assert top[top.index(rows[0]) - 1] == '0|--|', top
         for i, row in enumerate(rows):
             assert row.startswith('0|') and row.endswith('|NSFWZip.Preview.' + str(i)), row
         return [row.split('|')[1].strip() for row in rows]
@@ -61,8 +69,8 @@ def run(lab):
     pictures = make('测试', ['10.bmp', '2.bmp', '1.bmp', 'nested/5.bmp', '说明.txt'])
     rows = menu(pictures)
     print(rows)
-    assert '5 个文件' in rows[0] and '232.0 B' in rows[0]
-    assert rows[1:] == ['nested\\', '1.bmp', '2.bmp', '10.bmp', '说明.txt']
+    assert rows[0].startswith('压缩文件预览 · 5 个文件') and '232.0 B' in rows[0]
+    assert rows[1:] == ['nested', '1.bmp', '2.bmp', '10.bmp', '说明.txt']
     one = menu(make('single', ['作品/', '作品/10.bmp', '作品/2.bmp']))
     assert one[1:] == ['作品\\2.bmp', '作品\\10.bmp'], one
     many = menu(make('many', [f'{n}.bmp' for n in range(11, 0, -1)]))
@@ -85,7 +93,39 @@ def run(lab):
     configure(0)
     assert not menu(pictures)
     configure(1, 'en')
-    assert 'Archive contents' in menu(pictures)[0]
+    assert 'Archive preview' in menu(pictures)[0]
+    configure(1)
+    names = menu(make('long-photo', ['新建文件夹/', 'LongPhoto' + 'a' * 80 + '.jpg']))
+    assert names[1] == '新建文件夹' and names[2].endswith('…')
+
+    # Exercise registry layouts in the private portable hive. Root has ID 26,
+    # Preview has ID 27 at both levels. Old layouts have neither preview ID.
+    def level(enabled, order, sub=False, legacy=False):
+        rest = [n for n in range(27 if legacy else 28)
+                if n not in order and (not sub or n != 26)]
+        seq = bytes(order + rest)
+        return struct.pack('<II80s', sum(1 << n for n in enabled), len(seq), seq)
+
+    old = level([16, 26], [16, 254, 26], legacy=True) + level([3], [3], True, True)
+    configure(1, layout=old)
+    entries = menu(pictures, True)
+    assert entries[0].endswith('|NSFWZipOpen') and entries[1]=='0|--|' and 'Portable' in entries[2]
+    assert any('|NSFWZip.Preview.0' in row for row in entries)
+    configure(0, layout=old)
+    assert not menu(pictures)
+    # The old off switch must no longer override the editor.
+    child = level([27, 16], [27, 254, 16], True)
+    configure(0, layout=level([26], [26]) + child)
+    entries = menu(pictures, True)
+    assert not any('|NSFWZip.Preview.' in row for row in entries)
+    assert '|NSFWZip.SubPreview.0' in entries[1] and entries[-1].endswith('|NSFWZipOpen'), entries
+    configure(0, layout=level([26,27], [27,254,26]) + child)
+    entries = menu(pictures, True)
+    assert '|NSFWZip.Preview.0' in entries[0] and 'Portable' in entries[7], entries
+    assert sum('Preview.' in row for row in entries)==12
+    configure(1, layout=level([26], [26]) + level([16], [16], True))
+    assert not any('Preview.' in row for row in menu(pictures, True))
+    print('PASS: migration, both levels, preview ordering, switches, separators and Windows icons')
     print('PASS: preview, ordering, limits, escapes, empty, damaged, 7z, locked, settings, language, icon')
 
 
