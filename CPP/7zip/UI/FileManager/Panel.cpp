@@ -167,6 +167,8 @@ LRESULT CPanel::OnMessage(UINT message, WPARAM wParam, LPARAM lParam)
 
 LRESULT CMyListView::OnMessage(UINT message, WPARAM wParam, LPARAM lParam)
 {
+  if (message==WM_MOUSEWHEEL && (GET_KEYSTATE_WPARAM(wParam)&MK_CONTROL) &&
+      _panel && _panel->ZoomIcons(GET_WHEEL_DELTA_WPARAM(wParam))) return 0;
   if (message == WM_CHAR)
   {
     UINT scanCode = (UINT)((lParam >> 16) & 0xFF);
@@ -891,7 +893,7 @@ void CPanel::SetListViewMode(UInt32 index)
 {
   if (index >= 4)
     return;
-  if (index!=0) StopThumbnails();
+  if (index!=0) StopThumbnails(true);
   _listViewMode = index;
   const LONG_PTR oldStyle = _listView.GetStyle();
   const DWORD newStyle = kStyles[index];

@@ -2,6 +2,10 @@
 // ExtractGUI.cpp
 
 #include "StdAfx.h"
+#ifdef NSFWZIP_PLANNER
+#include "../GUI/BatchView.h"
+#include "../FileManager/Desktop.h"
+#endif
 
 #include "../../../Common/IntToString.h"
 #include "../../../Common/StringConvert.h"
@@ -192,16 +196,6 @@ HRESULT ExtractGUI(
 {
   messageWasDisplayed = false;
 
-  CThreadExtracting extracter;
-  /*
-  #ifdef Z7_EXTERNAL_CODECS
-  extracter.externalCodecs = _externalCodecs;
-  #endif
-  */
-  extracter.codecs = codecs;
-  extracter.FormatIndices = &formatIndices;
-  extracter.ExcludedFormatIndices = &excludedFormatIndices;
-
   if (!options.TestMode)
   {
     FString outputDir = options.OutputDir;
@@ -303,6 +297,27 @@ HRESULT ExtractGUI(
     options.NtOptions.AltStreams.Val = false;
   }
 #endif
+#ifdef NSFWZIP_PLANNER
+  NBatch::Board board;
+  const bool batch = archivePathsFull.Size()>1 && !options.TestMode && !options.StdInMode &&
+      !options.StdOutMode && !hb && board.Init(archivePathsFull,options.DeleteSource);
+  const UInt32 initialPasswordCP=NDesk::passwordCP;
+  for (;;)
+  {
+#endif
+  CThreadExtracting extracter;
+  /*
+  #ifdef Z7_EXTERNAL_CODECS
+  extracter.externalCodecs = _externalCodecs;
+  #endif
+  */
+  extracter.codecs = codecs;
+  extracter.FormatIndices = &formatIndices;
+  extracter.ExcludedFormatIndices = &excludedFormatIndices;
+
+#ifdef NSFWZIP_PLANNER
+  if (batch) extracter.Tasks=&board;
+#endif
   UString title = LangString(options.TestMode ? IDS_PROGRESS_TESTING : IDS_PROGRESS_EXTRACTING);
 
   extracter.Title = title;
@@ -325,5 +340,20 @@ HRESULT ExtractGUI(
 
   RINOK(extracter.Create(title, hwndParent))
   messageWasDisplayed = extracter.ThreadFinishedOK && extracter.MessagesDisplayed;
+#ifdef NSFWZIP_PLANNER
+  if (board.Retry)
+  {
+    board.PrepareRetry();
+    extractCallback->PasswordIsDefined=false;
+    extractCallback->Password.Wipe_and_Empty();
+    NDesk::skip=NDesk::retry=NDesk::reuse=false;
+    NDesk::passwordCP=initialPasswordCP;
+    continue;
+  }
+  if (batch && extracter.Result==S_OK && board.HasProblems()) return E_FAIL;
+#endif
   return extracter.Result;
+#ifdef NSFWZIP_PLANNER
+  }
+#endif
 }

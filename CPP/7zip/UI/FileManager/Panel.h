@@ -372,7 +372,9 @@ private:
   void LayoutViewButtons(int width,int top,int height);
   bool DrawViewButton(const DRAWITEMSTRUCT &item);
   void StartThumbnails();
-  void StopThumbnails();
+  int _wheelDelta=0;
+  unsigned _zoom=0;
+  void StopThumbnails(bool retain=false);
   void UpdateThumbnails();
   int ThumbnailIcon(unsigned index);
   void UnlockThumbnails();
@@ -914,6 +916,7 @@ public:
   void RenameFile();
   void ChangeComment();
 
+  bool ZoomIcons(int delta);
   void SetListViewMode(UInt32 index);
   UInt32 GetListViewMode() const { return _listViewMode; }
   PROPID GetSortID() const { return _sortID; }

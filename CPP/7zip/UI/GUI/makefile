@@ -13,6 +13,7 @@ CFLAGS = $(CFLAGS) -DZ7_DEVICE_FILE
 !ENDIF
 
 GUI_OBJS = \
+  $O\BatchView.obj \
   $O\Batch.obj \
   $O\PlannedExtract.obj \
   $O\PlanConflict.obj \

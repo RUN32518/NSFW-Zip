@@ -154,7 +154,7 @@ LRESULT CPanel::SetItemText(LVITEMW &item)
   if (_dontShowMode)
     return 0;
   UInt32 realIndex = GetRealIndex(item);
-  if (_thumbs && (item.mask & LVIF_IMAGE)) {
+  if (_thumbs && _listViewMode==0 && (item.mask & LVIF_IMAGE)) {
     item.iImage=ThumbnailIcon(realIndex);
     if (!(item.mask & LVIF_TEXT)) return 0;
   }

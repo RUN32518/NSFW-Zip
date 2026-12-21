@@ -1,4 +1,4 @@
-NSFW-Zip 1.1.0  |  Windows x64
+NSFW-Zip 1.2.0  |  Windows x64
 简体中文 · English below
 
 第一次使用
@@ -11,13 +11,21 @@ NSFW-Zip 1.1.0  |  Windows x64
   在「工具 → 选项 → 右键菜单」中勾选或移动「压缩文件预览」。
   一级和二级菜单分别设置，默认仅在一级显示。
   右键单个本地压缩包可查看文件总数、解压后大小和目录树。
+  同一进程内最多缓存 16 条成功的目录预览，30 秒后失效。
+  修改文件或调整预览设置后会重新读取。
   在「工具 → 选项 → 预览」中设置数量限制（1 到 30，默认 6）。
-  每个文件或文件夹占一项，标题不计入。点击任意一行打开压缩包。
+  每个文件或文件夹占一项，标题不计入。鼠标移到预览内时整块高亮，
+  点击任意位置打开压缩包。预览高度按实际项目数调整。
+  树形结构默认开启。先列顶层项目，有余位时再逐层选取子项。
+  同一目录下文件夹优先，名称按自然顺序排列。子项缩进显示在父目录下。
   关闭树形结构后显示顶层项目。仅有一个外层目录时显示文件路径。
   网络路径、脱机文件、文件名加密或读取超时时可能不显示预览。
 
   右下角按钮可切换「查看详情」和「查看大图标」，快捷键分别为
   Ctrl+Shift+4 和 Ctrl+Shift+1。大图标模式按需在内存中生成缩略图。
+  按住 Ctrl 滚动鼠标滚轮，可在 16、32、64、128 和 256 五档间切换。
+  再次点击「查看大图标」恢复上次尺寸。优先显示当前屏幕的图片，
+  再预读相邻页面。切到详情后，当前目录的缩略图最多保留 30 秒。
   加密时，双击图片并在 NSFW-Zip 输入正确密码，或点击「解锁缩略图」。
   当前压缩包中使用相同密码的图片会自动显示。仅在 Honeyview 中
   输入的密码不会传回。关闭压缩包后不保留缩略图缓存。
@@ -58,6 +66,18 @@ NSFW-Zip 1.1.0  |  Windows x64
   文件名乱码时在「编码」页启用预览，或手动指定文件名编码。
   旧 ZIP 的密码编码单独选择。更改文件名编码不会修正密码编码。
 
+批量提取
+  选中多个压缩包提取时，可在进度窗口展开「详细信息」查看每包的
+  状态、大小和原因。双击任务查看完整信息。选中一项可打开源包所在
+  文件夹。成功时，已展开的列表保留到关闭，否则窗口自动关闭。
+  勾选「仅显示失败和跳过项」即时筛选，取消勾选恢复全部任务。
+  筛选时仍显示整批统计，右侧显示筛选后的数量。删除失败也会列出。
+  同一批次中收起列表、重新展开或重试都会保留勾选状态。
+  遇到暂时不知道密码的包，可跳过并继续处理后续包。整批结束后，
+  有异常时自动展开列表，可复制失败列表或点击「重试失败和跳过项」。
+  重试会重新提取整个失败或跳过的包。解压成功但删除失败的包不重试。
+  关闭窗口后不保留队列。
+
 菜单与源文件
   在「工具 → 选项 → 右键菜单」分别编辑一级菜单和二级菜单。
   普通解压保留源包。「并删除」命令默认关闭。选择该命令或在本次
@@ -91,11 +111,20 @@ Honeyview.exe. Upgrades preserve manual selections and custom paths.
 The same tab controls the tree and item limit for the context menu.
 Right-click a local archive to see the file count, unpacked size and up to
 six entries by default. Set a limit of 1 to 30, counting folders as separate
-entries. Click any row to open the archive. Network paths, offline files,
-encrypted headers and slow reads may have no preview.
+entries. In the default tree view, top-level entries take priority.
+Remaining slots go to deeper levels in order. Folders come first within
+each directory. Children are indented below their parents. The preview
+fits the visible entries and highlights as one block. Click anywhere
+in the block to open the archive. Network paths, offline files,
+encrypted headers and slow reads may have no preview. Each shell process
+caches up to 16 successful listings in memory for 30 seconds. Changes to the
+archive or preview settings invalidate the matching entry.
 
 Use the bottom-right Details (Ctrl+Shift+4) and Large icons (Ctrl+Shift+1)
-buttons to switch views. Thumbnails are decoded on demand in memory.
+buttons to switch views. Use Ctrl+mouse wheel for 16, 32, 64, 128 or 256
+logical pixels. Large icons restores the last size. Visible thumbnails load
+first, followed by nearby pages. Switching to Details keeps them in memory
+for up to 30 seconds in the same directory.
 Verify a password in NSFW-Zip when opening an image, or select Unlock
 thumbnails. Honeyview does not share passwords with NSFW-Zip. Unsupported
 images, entries over 32 MiB or 64 megapixels, and archives nested only in
@@ -123,6 +152,17 @@ by default. This can be disabled in Settings.
 Use Passwords to manage entries. Select a password manually when prompted.
 Unnamed entries show the password. The manager displays passwords in plain
 text. Filename encoding and legacy ZIP password encoding are separate.
+
+When extracting several archives, expand Details to see individual results.
+Double-click a row for the full reason or select it and choose Open folder
+to locate the archive. Toggle Show only failed and skipped tasks at any
+time. Removal failures remain visible. Filtering preserves batch totals
+and stays active through retries. Clear the checkbox to see all tasks.
+Skip a password prompt to continue with other jobs.
+After the batch finishes, problems expand the list automatically. Use Copy
+failures or Retry failed / skipped before closing. Retry processes entire
+archives and excludes successful extractions, even if source removal failed.
+Closing the window discards the queue.
 
 Ordinary extraction keeps the source. Delete variants are disabled by default.
 When requested, deletion requires complete output and successful available

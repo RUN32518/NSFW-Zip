@@ -103,6 +103,7 @@ public:
 };
 
 
+namespace NBatch { class Board; }
 class CProgressDialog: public NWindows::NControl::CModalDialog
 {
   bool _isDir;
@@ -247,6 +248,9 @@ private:
   void CheckNeedClose();
 
 public:
+#ifdef NSFWZIP_PLANNER
+  NBatch::Board *Tasks = NULL;
+#endif
   CProgressSync Sync;
   int IconID;
   HWND MainWindow;

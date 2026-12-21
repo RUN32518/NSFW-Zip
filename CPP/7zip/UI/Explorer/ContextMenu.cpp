@@ -15,6 +15,7 @@
 #include "../../../Windows/FileDir.h"
 #include "../../../Windows/FileName.h"
 #include "../../../Windows/Menu.h"
+#include "../../../Windows/Synchronization.h"
 #include "../../../Windows/ProcessUtils.h"
 
 // for IS_INTRESOURCE():
@@ -187,7 +188,7 @@ CZipContextMenu::~CZipContextMenu()
   ODS("== ~CZipContextMenu");
   if (_bitmap)
     DeleteObject(_bitmap);
-  FOR_VECTOR (i,_previewBitmaps) DeleteObject(_previewBitmaps[i]);
+  _previewPanels.Clear();
   InterlockedDecrement(&g_DllRefCount);
 }
 
@@ -404,7 +405,7 @@ static HBITMAP LoadMenuLogo()
 }
 
 // Query only a synthetic name, never a path from inside an archive.
-static HBITMAP LoadPreviewIcon(const NPreview::Request &info, unsigned i)
+static HICON LoadPreviewIcon(const NPreview::Request &info, unsigned i)
 {
   SHFILEINFOW result={};
   const bool folder=(info.directoryMask & (1u<<i))!=0;
@@ -413,7 +414,98 @@ static HBITMAP LoadPreviewIcon(const NPreview::Request &info, unsigned i)
   if (!SHGetFileInfoW(name,folder?FILE_ATTRIBUTE_DIRECTORY:FILE_ATTRIBUTE_NORMAL,
           &result,sizeof(result),SHGFI_USEFILEATTRIBUTES|SHGFI_ICON|SHGFI_SMALLICON))
     return NULL;
-  return TakeIconBitmap(result.hIcon);
+  return result.hIcon;
+}
+
+// One menu item for the whole listing. Retain the actual icons and let
+// DrawIconEx composite both alpha icons and legacy AND-mask icons.
+void CZipContextMenu::CPreviewPanel::Measure()
+{
+  NONCLIENTMETRICSW metrics={};
+  metrics.cbSize=sizeof(metrics);
+  if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS,sizeof(metrics),&metrics,0))
+    font=CreateFontIndirectW(&metrics.lfMenuFont);
+  cx=GetSystemMetrics(SM_CXSMICON);
+  cy=GetSystemMetrics(SM_CYSMICON);
+  gap=cx/5+1;
+  height=GetSystemMetrics(SM_CYMENU);
+  if (height<cy+gap) height=cy+gap;
+  HDC dc=GetDC(NULL);
+  if (!dc) { width=20*cx; return; }
+  HGDIOBJ old=font?SelectObject(dc,font):NULL;
+  FOR_VECTOR(i,rows) {
+    Row &row=rows[i];
+    // Keep a small title inset, then shift both the icon and the text.
+    row.indent=gap+(i?cx/2:0)+row.indent*cx;
+    RECT r={};
+    DrawTextW(dc,row.text.Ptr(),-1,&r,DT_CALCRECT|DT_SINGLELINE|DT_HIDEPREFIX);
+    const int right=row.indent+cx+2*gap+r.right;
+    if (width<right) width=right;
+    if (height<r.bottom+gap) height=r.bottom+gap;
+  }
+  if (old) SelectObject(dc,old);
+  ReleaseDC(NULL,dc);
+  const int maxWidth=GetSystemMetrics(SM_CXSCREEN)*2/3;
+  if (maxWidth>0 && width>maxWidth) {
+    width=maxWidth;
+    const int maxIndent=width-5*cx;
+    FOR_VECTOR(i,rows)
+      if (maxIndent>0 && rows[i].indent>maxIndent) rows[i].indent=maxIndent;
+  }
+}
+
+void CZipContextMenu::CPreviewPanel::Draw(const DRAWITEMSTRUCT &item) const
+{
+  HDC dc=item.hDC;
+  const int saved=SaveDC(dc);
+  if (!saved) return;
+  const bool hot=(item.itemState&(ODS_SELECTED|ODS_HOTLIGHT))!=0;
+  const RECT &bounds=item.rcItem;
+  IntersectClipRect(dc,bounds.left,bounds.top,bounds.right,bounds.bottom);
+  FillRect(dc,&bounds,GetSysColorBrush(hot?COLOR_HIGHLIGHT:COLOR_MENU));
+  SetTextColor(dc,GetSysColor(hot?COLOR_HIGHLIGHTTEXT:COLOR_MENUTEXT));
+  SetBkMode(dc,TRANSPARENT);
+  if (font) SelectObject(dc,font);
+  FOR_VECTOR(i,rows) {
+    const Row &row=rows[i];
+    const int x=bounds.left+row.indent;
+    const int y=bounds.top+(int)i*height;
+    if (row.icon)
+      DrawIconEx(dc,x,y+(height-cy)/2,row.icon,cx,cy,0,NULL,DI_NORMAL);
+    RECT r={x+cx+gap,y,bounds.right-gap,y+height};
+    if (r.left<r.right)
+      DrawTextW(dc,row.text.Ptr(),-1,&r,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_HIDEPREFIX);
+  }
+  RestoreDC(dc,saved);
+}
+
+Z7_COMWF_B CZipContextMenu::HandleMenuMsg(UINT msg,WPARAM wp,LPARAM lp)
+{
+  return HandleMenuMsg2(msg,wp,lp,NULL);
+}
+
+Z7_COMWF_B CZipContextMenu::HandleMenuMsg2(UINT msg,WPARAM,LPARAM lp,LRESULT *result)
+{
+  if (result) *result=0;
+  if (!lp || (msg!=WM_DRAWITEM && msg!=WM_MEASUREITEM)) return S_FALSE;
+  DRAWITEMSTRUCT *draw=msg==WM_DRAWITEM?(DRAWITEMSTRUCT *)lp:NULL;
+  MEASUREITEMSTRUCT *measure=draw?NULL:(MEASUREITEMSTRUCT *)lp;
+  if ((draw?draw->CtlType:measure->CtlType)!=ODT_MENU) return S_FALSE;
+  const ULONG_PTR data=draw?draw->itemData:measure->itemData;
+  // A host can forward messages for other extensions. Never dereference
+  // itemData until it has matched a live panel owned by this instance.
+  FOR_VECTOR(i,_previewPanels) {
+    const CPreviewPanel &panel=_previewPanels[i];
+    if (data!=(ULONG_PTR)&panel) continue;
+    if (draw) panel.Draw(*draw);
+    else {
+      measure->itemWidth=(UINT)panel.width;
+      measure->itemHeight=(UINT)panel.height*panel.rows.Size();
+    }
+    if (result) *result=TRUE;
+    return S_OK;
+  }
+  return S_FALSE;
 }
 
 static void MyInsertMenu(CMenu &menu, unsigned pos, UINT id, const UString &s, HBITMAP bitmap)
@@ -623,6 +715,75 @@ static HRESULT RETURN_WIN32_LastError_AS_HRESULT()
 */
     
 
+namespace {
+// Process-local only. Never hold the lock across file I/O or the reader wait.
+struct PreviewKey {
+  BY_HANDLE_FILE_INFORMATION file;
+  UInt32 limit,tree,cp;
+  bool Read(const UString &path) {
+    HANDLE h=CreateFileW(path,FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+        NULL,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,NULL);
+    if (h==INVALID_HANDLE_VALUE) return false;
+    const BOOL valid=GetFileInformationByHandle(h,&file);
+    CloseHandle(h);
+    if (!valid || !(file.nFileIndexHigh || file.nFileIndexLow) ||
+        (file.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_DIRECTORY))) return false;
+    NRegistry::CKey key;
+    limit=NPreview::DefaultRows;
+    tree=1;
+    cp=0;
+    if (!key.Open(HKEY_CURRENT_USER,L"" NSFWZIP_REGISTRY,KEY_QUERY_VALUE)) {
+      key.GetValue_UInt32_IfOk(L"MenuPreviewLimit",limit);
+      key.GetValue_UInt32_IfOk(L"MenuPreviewTree",tree);
+      key.GetValue_UInt32_IfOk(L"FileCP",cp);
+    }
+    return true;
+  }
+  bool Same(const PreviewKey &other) const {
+    const BY_HANDLE_FILE_INFORMATION &b=other.file;
+    return limit==other.limit && tree==other.tree && cp==other.cp &&
+        file.dwVolumeSerialNumber==b.dwVolumeSerialNumber &&
+        file.nFileIndexLow==b.nFileIndexLow && file.nFileIndexHigh==b.nFileIndexHigh &&
+        file.nFileSizeLow==b.nFileSizeLow && file.nFileSizeHigh==b.nFileSizeHigh &&
+        !CompareFileTime(&file.ftLastWriteTime,&b.ftLastWriteTime);
+  }
+};
+struct PreviewEntry {
+  PreviewKey key;
+  NPreview::Request info;
+  UInt64 used;
+  DWORD created;
+};
+static PreviewEntry g_previews[16];
+static UInt64 g_previewClock;
+static NSynchronization::CCriticalSection g_previewLock;
+
+static bool CachePreview(const UString &path,const PreviewKey &key,NPreview::Request &info,bool insert) {
+  NSynchronization::CCriticalSectionLock lock(g_previewLock);
+  const DWORD now=GetTickCount();
+  PreviewEntry *slot=g_previews;
+  for (auto &entry:g_previews) {
+    if (entry.used && (DWORD)(now-entry.created)>=30000) entry.used=0;
+    if (entry.used && wcscmp(entry.info.path,path.Ptr())==0) {
+      if (!insert && entry.key.Same(key)) {
+        entry.used=++g_previewClock;
+        info=entry.info;
+        return true;
+      }
+      entry.used=0;
+    }
+    if (entry.used<slot->used) slot=&entry;
+  }
+  if (insert) {
+    slot->key=key;
+    slot->info=info;
+    slot->created=now;
+    slot->used=++g_previewClock;
+  }
+  return false;
+}
+}
+
 // Explorer never loads the archive codecs or waits for a password prompt.
 static UString Get7zFmPath();
 static bool ReadArchivePreview(const UString &path,NPreview::Request &info)
@@ -635,10 +796,13 @@ static bool ReadArchivePreview(const UString &path,NPreview::Request &info)
     return false;
   const DWORD attr=GetFileAttributesW(path);
   if (attr & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+  PreviewKey key={};
+  const bool cacheable=key.Read(path);
+  if (cacheable && CachePreview(path,key,info,false)) return true;
   GUID id;
   wchar_t name[48];
   if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id,name,48)) return false;
-  UString mapping=L"Local\\NSFWZipPreview2-";
+  UString mapping=NPreview::MappingPrefix;
   mapping+=name;
   UString exe=Get7zFmPath();
   UString cmd=L"\"";
@@ -659,6 +823,12 @@ static bool ReadArchivePreview(const UString &path,NPreview::Request &info)
         if (GetExitCodeProcess(pi.hProcess,&code) && !code && shared->shown<=NPreview::MaxRows) {
           info=*shared;
           ok=true;
+          for (unsigned i=0;i<info.shown;++i)
+            if (info.depth[i]>i || info.lines[i][ARRAYSIZE(info.lines[0])-1] ||
+                info.extensions[i][ARRAYSIZE(info.extensions[0])-1]) {
+              ok=false;
+              break;
+            }
         }
       } else TerminateProcess(pi.hProcess,1);
       CloseHandle(pi.hProcess);
@@ -666,6 +836,11 @@ static bool ReadArchivePreview(const UString &path,NPreview::Request &info)
     UnmapViewOfFile(shared);
   }
   CloseHandle(h);
+  PreviewKey after={};
+  if (ok && cacheable) {
+    if (!after.Read(path) || !after.Same(key)) return false;
+    CachePreview(path,key,info,true);
+  }
   return ok;
 }
 
@@ -695,7 +870,7 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU menu, UINT pos, UINT first, U
   if (!nested.CreatePopup()) return E_FAIL;
   CMenuDestroyer cleanup(nested);
   NPreview::Request info={};
-  HBITMAP icons[NPreview::MaxRows]={};
+  CPreviewPanel *panel=NULL;
   bool queried=false,havePreview=false;
   for (int l=root?1:0;l>=0;l--)
   {
@@ -724,14 +899,8 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU menu, UINT pos, UINT first, U
         if (!queried) {
           queried=true;
           havePreview=ReadArchivePreview(_fileNames.Front(),info);
-          if (havePreview && settings.MenuIcons.Val) {
-            for (unsigned j=0;j<info.shown;j++) {
-              icons[j]=LoadPreviewIcon(info,j);
-              if (icons[j]) _previewBitmaps.Add(icons[j]);
-            }
-          }
         }
-        if (!havePreview || (UInt64)_commandMap.Size()+info.shown+(l?2:1)>(UInt64)last-first+1)
+        if (!havePreview || (UInt64)_commandMap.Size()+(l?2:1)>(UInt64)last-first+1)
           continue;
         const bool zh=g_LangID.IsEqualTo_Ascii_NoCase("zh-cn");
         wchar_t summary[160];
@@ -742,30 +911,46 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU menu, UINT pos, UINT first, U
         swprintf_s(summary,L"%s · %u %s · %.1f %s",NLayout::Label(NLayout::Preview,zh,UString()).Ptr(),
             info.files,zh?L"个文件":L"files",bytes,units[unit]);
         if (sep) InsertMenuW(target,index++,MF_BYPOSITION|MF_SEPARATOR,0,NULL);
-        for (unsigned row=0;row<=info.shown;row++) {
-          CCommandMapItem cmi;
-          cmi.CommandInternalID=kOpen;
-          cmi.Verb=l?"NSFWZip.SubPreview.":"NSFWZip.Preview.";
-          cmi.Verb.Add_UInt32(row);
-          if (!row) cmi.UserString=summary;
-          else {
-            cmi.UserString=info.lines[row-1];
-          }
-          if (!row && info.more) cmi.UserString+=L"  …";
-          if (!row && !info.files && info.folders)
-            cmi.UserString=zh?L"压缩文件预览 · 仅文件夹":L"Archive preview · Folders only";
-          if (!row && info.files+info.folders==0)
-            cmi.UserString=zh?L"空压缩包":L"Empty archive";
-          _commandMap.Add(cmi);
-          MENUITEMINFOW preview={};
-          preview.cbSize=sizeof(preview);
-          preview.fMask=MIIM_ID|MIIM_STRING|MIIM_CHECKMARKS;
-          preview.dwTypeData=cmi.UserString.GetBuf();
-          preview.wID=first+_commandMap.Size()-1;
+        CCommandMapItem cmi;
+        cmi.CommandInternalID=kOpen;
+        cmi.Verb=l?"NSFWZip.SubPreview.0":"NSFWZip.Preview.0";
+        cmi.UserString=summary;
+        if (info.more) cmi.UserString+=L"  …";
+        if (!info.files && info.folders)
+          cmi.UserString=zh?L"压缩文件预览 · 仅文件夹":L"Archive preview · Folders only";
+        if (!info.files && !info.folders)
+          cmi.UserString=zh?L"空压缩包":L"Empty archive";
+        _commandMap.Add(cmi);
+        if (!panel) {
+          panel=&_previewPanels.AddNew();
+          CPreviewPanel::Row &title=panel->rows.AddNew();
+          title.text=cmi.UserString;
           if (settings.MenuIcons.Val)
-            preview.hbmpUnchecked=row?icons[row-1]:_bitmap;
-          if (!InsertMenuItemW(target,index++,TRUE,&preview)) return RETURN_WIN32_LastError_AS_HRESULT();
+            title.icon=(HICON)LoadImageW(g_hInstance,MAKEINTRESOURCEW(IDI_ICON),IMAGE_ICON,
+                GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),0);
+          for (unsigned j=0;j<info.shown;++j) {
+            CPreviewPanel::Row &entry=panel->rows.AddNew();
+            entry.text=info.lines[j];
+            entry.indent=info.depth[j];
+            if (settings.MenuIcons.Val) entry.icon=LoadPreviewIcon(info,j);
+          }
+          panel->Measure();
         }
+        // Supply a readable label as well as the owner-drawn representation.
+        UString label=cmi.UserString;
+        for (unsigned j=0;j<info.shown;++j) {
+          label.Add_LF();
+          for (unsigned k=0;k<info.depth[j];++k) label+=L"  ";
+          label+=info.lines[j];
+        }
+        MENUITEMINFOW preview={};
+        preview.cbSize=sizeof(preview);
+        preview.fMask=MIIM_ID|MIIM_FTYPE|MIIM_DATA|MIIM_STRING;
+        preview.fType=MFT_OWNERDRAW;
+        preview.dwItemData=(ULONG_PTR)panel;
+        preview.dwTypeData=label.GetBuf();
+        preview.wID=first+_commandMap.Size()-1;
+        if (!InsertMenuItemW(target,index++,TRUE,&preview)) return RETURN_WIN32_LastError_AS_HRESULT();
         lastPreview=any=true;
         sep=false;
         continue;

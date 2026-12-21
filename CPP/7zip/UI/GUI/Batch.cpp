@@ -53,6 +53,10 @@ static wstring First(const wstring &name) {
   return {};
 }
 
+UString Leader(const UString &path) {
+  return First(path.Ptr()).c_str();
+}
+
 struct Source {
   wstring path;
   BY_HANDLE_FILE_INFORMATION stamp={};
@@ -305,7 +309,7 @@ HRESULT Jobs::Expand(const CArchiveLink &outer,CArchiveLink &inner,COpenOptions 
   return S_OK;
 }
 
-void Jobs::Finish(bool complete,UString &errors) {
+bool Jobs::Finish(bool complete,UString &errors) {
   auto &s=*state;
   if (!errors.IsEmpty() && errors.Back()!=L'\n') errors.Add_LF();
   if (!complete) {
@@ -313,7 +317,7 @@ void Jobs::Finish(bool complete,UString &errors) {
       errors+=Tr(L"解压不完整，已保留源文件",L"Incomplete extraction, source retained");
       errors+=L"\n";errors+=s.primary.c_str();errors.Add_LF();
     }
-    return;
+    return true;
   }
   ++s.done;
   s.actual=s.opt.ActualFolder.Ptr();
@@ -322,12 +326,12 @@ void Jobs::Finish(bool complete,UString &errors) {
   while (base.size()>3 && base.back()==L'\\') base.pop_back();
   if (s.done==1) s.common=base;
   else if (Lower(base)!=Lower(s.common)) s.same=false;
-  if (!s.opt.DeleteSource) return;
+  if (!s.opt.DeleteSource) return true;
   unsigned removed=0;
   wstring failed=s.primary;
   const bool permanent=NDesk::Read(L"PermanentDelete")==1;
   HRESULT hr=s.allowed && !s.group.empty()?RemoveGroup(s.group,permanent,removed,failed):E_ACCESSDENIED;
-  if (hr==S_OK) { ++s.deleted; return; }
+  if (hr==S_OK) { ++s.deleted; return true; }
   ++s.blocked;
   errors+=Tr(L"解压成功，源文件未全部删除",L"Extracted, source removal incomplete");
   errors+=L"\n";errors+=failed.c_str();errors+=L"\n";
@@ -342,6 +346,7 @@ void Jobs::Finish(bool complete,UString &errors) {
     errors+=i<removed?Tr(L"已删除  ",L"Removed  "):Tr(L"保留  ",L"Retained  ");
     errors+=s.group[i].path.c_str();errors.Add_LF();
   }
+  return false;
 }
 void Jobs::Report(UString &errors) {
   auto &s=*state;

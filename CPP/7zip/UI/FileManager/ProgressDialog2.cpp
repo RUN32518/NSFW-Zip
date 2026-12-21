@@ -2,6 +2,9 @@
 // ProgressDialog2.cpp
 
 #include "StdAfx.h"
+#ifdef NSFWZIP_PLANNER
+#include "../GUI/BatchView.h"
+#endif
 
 #ifdef Z7_OLD_WIN_SDK
 #include <ShlGuid.h>
@@ -334,6 +337,9 @@ void CProgressDialog::EnableErrorsControls(bool enable)
 {
   ShowItem_Bool(IDT_PROGRESS_ERRORS, enable);
   ShowItem_Bool(IDT_PROGRESS_ERRORS_VAL, enable);
+#ifdef NSFWZIP_PLANNER
+  if (Tasks) return;
+#endif
   ShowItem_Bool(IDL_PROGRESS_MESSAGES, enable);
 }
 
@@ -405,6 +411,14 @@ bool CProgressDialog::OnInit()
   GetItemSizes(IDCANCEL, _buttonSizeX, _buttonSizeY);
   _numReduceSymbols = kCurrentFileNameSizeLimit;
   NormalizeSize(true);
+#ifdef NSFWZIP_PLANNER
+  if (Tasks)
+  {
+    HideItem(IDL_PROGRESS_MESSAGES);
+    Tasks->Attach(*this, _messageList, _buttonSizeY);
+    Tasks->Refresh(Sync);
+  }
+#endif
 
   if (!ShowCompressionInfo)
   {
@@ -511,6 +525,9 @@ bool CProgressDialog::OnSize(WPARAM /* wParam */, int xSize, int ySize)
     }
 
     _messageList.Move(mx, y, xx, ySize2);
+#ifdef NSFWZIP_PLANNER
+    if (Tasks) Tasks->Layout(mx, y, xx, ySize2);
+#endif
   }
 
   {
@@ -940,6 +957,9 @@ bool CProgressDialog::OnTimer(WPARAM /* timerID */, LPARAM /* callback */)
     return true;
   CheckNeedClose();
   UpdateStatInfo(false);
+#ifdef NSFWZIP_PLANNER
+  if (Tasks) Tasks->Refresh(Sync);
+#endif
   return true;
 }
 
@@ -1015,6 +1035,16 @@ bool CProgressDialog::OnExternalCloseMessage()
     thereAreMessages = !Sync.Messages.IsEmpty();
     fm = Sync.FinalMessage;
   }
+#ifdef NSFWZIP_PLANNER
+  if (Tasks && !_cancelWasPressed && !g_DisableUserQuestions && Tasks->Finish(Sync))
+  {
+    HideItem(IDT_PROGRESS_STATUS);
+    HideItem(IDT_PROGRESS_FILE_NAME);
+    _waitCloseByCancelButton = true;
+    MessagesDisplayed = true;
+    return true;
+  }
+#endif
 
   if (!fm.ErrorMessage.Message.IsEmpty())
   {
@@ -1238,6 +1268,13 @@ void CProgressDialog::UpdateMessagesDialog()
 
 bool CProgressDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
 {
+#ifdef NSFWZIP_PLANNER
+  if (Tasks && Tasks->Click(buttonID))
+  {
+    if (Tasks->Retry) End(IDCLOSE);
+    return true;
+  }
+#endif
   switch (buttonID)
   {
     // case IDOK: // if IDCANCEL is not DEFPUSHBUTTON
@@ -1322,6 +1359,9 @@ void CProgressDialog::ProcessWasFinished()
 
 bool CProgressDialog::OnNotify(UINT /* controlID */, LPNMHDR header)
 {
+#ifdef NSFWZIP_PLANNER
+  if (Tasks && Tasks->Notify(header)) return true;
+#endif
   if (header->hwndFrom != _messageList)
     return false;
   switch (header->code)

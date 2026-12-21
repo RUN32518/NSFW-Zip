@@ -27,18 +27,23 @@ enum enum_CtxCommandType
    
 
 class CZipContextMenu Z7_final:
-  public IContextMenu,
+  public IContextMenu3,
   public IShellExtInit,
   public IExplorerCommand,
   public IEnumExplorerCommand,
   public CMyUnknownImp
 {
-  Z7_COM_UNKNOWN_IMP_4_MT(
-      IContextMenu,
-      IShellExtInit,
-      IExplorerCommand,
-      IEnumExplorerCommand
+  Z7_COM_UNKNOWN_IMP_SPEC_MT2(IContextMenu,
+      Z7_COM_QI_ENTRY(IContextMenu)
+      Z7_COM_QI_ENTRY(IContextMenu2)
+      Z7_COM_QI_ENTRY(IContextMenu3)
+      Z7_COM_QI_ENTRY(IShellExtInit)
+      Z7_COM_QI_ENTRY(IExplorerCommand)
+      Z7_COM_QI_ENTRY(IEnumExplorerCommand)
       )
+
+  STDMETHOD(HandleMenuMsg)(UINT msg, WPARAM wp, LPARAM lp) Z7_override;
+  STDMETHOD(HandleMenuMsg2)(UINT msg, WPARAM wp, LPARAM lp, LRESULT *result) Z7_override;
 
   // IShellExtInit
   STDMETHOD(Initialize)(LPCITEMIDLIST pidlFolder, LPDATAOBJECT dataObject, HKEY hkeyProgID) Z7_override;
@@ -152,7 +157,22 @@ private:
   CObjectVector<CCommandMapItem> _commandMap_Cur;
 
   HBITMAP _bitmap;
-  CRecordVector<HBITMAP> _previewBitmaps;
+  struct CPreviewPanel
+  {
+    struct Row {
+      UString text;
+      HICON icon = NULL;
+      int indent = 0;
+      ~Row() { if (icon) DestroyIcon(icon); }
+    };
+    CObjectVector<Row> rows;
+    HFONT font = NULL;
+    int cx = 0, cy = 0, gap = 0, height = 0, width = 0;
+    ~CPreviewPanel() { if (font) DeleteObject(font); }
+    void Measure();
+    void Draw(const DRAWITEMSTRUCT &item) const;
+  };
+  CObjectVector<CPreviewPanel> _previewPanels;
   UInt32 _writeZone;
   CBoolPair _elimDup;
 

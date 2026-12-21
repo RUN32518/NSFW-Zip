@@ -5,6 +5,9 @@
 #include <atomic>
 #include <map>
 #include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <deque>
 #include <vector>
 #include <wincodec.h>
 #include <uxtheme.h>
@@ -110,7 +113,30 @@ namespace {
 // Only one entry is expanded at a time. Never write decrypted bytes to disk.
 const unsigned kMaxBytes=32u<<20;
 const unsigned kMaxSlots=512;
-const unsigned kBatch=128;
+const int kSizes[]={16,32,64,128,256};
+const UINT kRefresh=6381;
+const DWORD kRetainMs=30000;
+
+WICBitmapTransformOptions Orientation(IWICBitmapFrameDecode *frame)
+{
+  CMyComPtr<IWICMetadataQueryReader> reader;
+  if (FAILED(frame->GetMetadataQueryReader(&reader))) return WICBitmapTransformRotate0;
+  const WICBitmapTransformOptions transforms[]={
+    WICBitmapTransformRotate0, WICBitmapTransformFlipHorizontal, WICBitmapTransformRotate180,
+    WICBitmapTransformFlipVertical,
+    (WICBitmapTransformOptions)(WICBitmapTransformRotate90|WICBitmapTransformFlipHorizontal),
+    WICBitmapTransformRotate90,
+    (WICBitmapTransformOptions)(WICBitmapTransformRotate270|WICBitmapTransformFlipHorizontal),
+    WICBitmapTransformRotate270};
+  for (const wchar_t *key : {L"/app1/ifd/{ushort=274}",L"/ifd/{ushort=274}"}) {
+    PROPVARIANT v={};
+    reader->GetMetadataByName(key,&v);
+    const unsigned n=v.vt==VT_UI2?v.uiVal:0;
+    PropVariantClear(&v);
+    if (n && n<=8) return transforms[n-1];
+  }
+  return WICBitmapTransformRotate0;
+}
 typedef std::vector<Byte> Bytes;
 
 bool Decode(IWICImagingFactory *factory,Bytes &bytes,int side,Bytes &pixels)
@@ -126,11 +152,28 @@ bool Decode(IWICImagingFactory *factory,Bytes &bytes,int side,Bytes &pixels)
       FAILED(factory->CreateDecoderFromStream(stream,NULL,WICDecodeMetadataCacheOnDemand,&decoder)) ||
       FAILED(decoder->GetFrame(0,&frame)) || FAILED(frame->GetSize(&w,&h)) ||
       !w || !h || w>65535 || h>65535 || (UInt64)w*h>64000000) return false;
+  CMyComPtr<IWICBitmapSource> embedded;
+  CMyComPtr<IWICBitmapFlipRotator> rotated;
+  IWICBitmapSource *source=frame;
+  UINT tw=0,th=0;
+  if (SUCCEEDED(frame->GetThumbnail(&embedded)) && embedded &&
+      SUCCEEDED(embedded->GetSize(&tw,&th)) && tw && th && tw<=w && th<=h &&
+      (std::max)(tw,th)>=(unsigned)side) {
+    source=embedded;
+    w=tw;
+    h=th;
+  }
+  const WICBitmapTransformOptions transform=Orientation(frame);
+  if (transform!=WICBitmapTransformRotate0 && SUCCEEDED(factory->CreateBitmapFlipRotator(&rotated)) &&
+      SUCCEEDED(rotated->Initialize(source,transform))) {
+    source=rotated;
+    if ((unsigned)transform&1) std::swap(w,h);
+  }
   const UINT longest=(std::max)(w,h);
   w=(std::max)(1u,w*(UINT)side/longest);
   h=(std::max)(1u,h*(UINT)side/longest);
   if (FAILED(factory->CreateBitmapScaler(&scaler)) ||
-      FAILED(scaler->Initialize(frame,w,h,WICBitmapInterpolationModeFant)) ||
+      FAILED(scaler->Initialize(source,w,h,WICBitmapInterpolationModeFant)) ||
       FAILED(factory->CreateFormatConverter(&converter)) ||
       FAILED(converter->Initialize(scaler,GUID_WICPixelFormat32bppPBGRA,
         WICBitmapDitherTypeNone,NULL,0,WICBitmapPaletteTypeCustom))) return false;
@@ -146,6 +189,22 @@ struct Job {
   UInt32 real;
   unsigned index;
   Bytes pixels;
+};
+
+// The decoder publishes each verified image as soon as it is available.
+// Only the UI thread touches the list view and its image list.
+struct Pipeline {
+  std::mutex mutex;
+  std::condition_variable wake;
+  std::vector<Job> next;
+  std::deque<Job> ready;
+  std::atomic<bool> cancel{false},stop{false};
+  bool busy=false;
+  void Publish(Job &job) {
+    std::unique_lock<std::mutex> guard(mutex);
+    wake.wait(guard,[this]{return cancel || ready.size()<16;});
+    if (!cancel) ready.push_back(std::move(job));
+  }
 };
 
 class Buffer Z7_final: public ISequentialOutStream, public CMyUnknownImp
@@ -179,6 +238,7 @@ public:
   const UString *password;
   std::atomic<bool> *cancel;
   int side;
+  Pipeline *pipe;
   std::map<UInt32,Job *> jobs;
   Job *current=NULL;
   CMyComPtr<ISequentialOutStream> output;
@@ -219,8 +279,9 @@ Z7_COM7F_IMF(Reader::SetOperationResult(Int32 result))
 {
   COM_TRY_BEGIN
   RINOK(Check())
-  if (current && result==NArchive::NExtract::NOperationResult::kOK)
-    Decode(factory,buffer->data,side,current->pixels);
+  if (current && result==NArchive::NExtract::NOperationResult::kOK &&
+      Decode(factory,buffer->data,side,current->pixels))
+    pipe->Publish(*current);
   current=NULL;
   output.Release();
   return Check();
@@ -238,7 +299,12 @@ struct CThumbnailState {
   std::vector<Entry> items;
   std::map<int,int> icons;
   std::vector<unsigned> cached;
-  std::vector<Job> pending,batch;
+  Pipeline pipe;
+  bool attached=false, settled=false;
+  DWORD hiddenAt=0;
+  int first=-1,last=-1,step=0;
+  unsigned capacity=0;
+  std::vector<unsigned> running;
   UInt64 clock=0;
   unsigned locked=kParentIndex;
   CMyComPtr<IArchiveFolderInternal> internal;
@@ -250,10 +316,21 @@ struct CThumbnailState {
   HIMAGELIST system=NULL,list=NULL;
   DWORD spacing=0;
   std::thread thread;
-  std::atomic<bool> cancel{false},finished{false};
+  void Interrupt(bool quit) {
+    {
+      std::lock_guard<std::mutex> guard(pipe.mutex);
+      if (quit) pipe.stop=true;
+      pipe.cancel=true;
+      pipe.next.clear();
+      pipe.ready.clear();
+    }
+    pipe.wake.notify_all();
+    for (unsigned index:running) if (items[index].slot<0) items[index].requested=false;
+    running.clear();
+  }
 
   ~CThumbnailState() {
-    cancel=true;
+    Interrupt(true);
     if (thread.joinable()) thread.join();
     if (list) ImageList_Destroy(list);
     password.Wipe_and_Empty();
@@ -261,32 +338,73 @@ struct CThumbnailState {
 
   // Reopen a separate archive on the worker. The panel's own seek position
   // and extraction callbacks remain exclusive to interactive operations.
-  void ReadBatch() {
+  void ReadLoop() {
     NDesk::SetThumbnailCodePages(names,passwords);
     Reader *cb=new Reader;
     CMyComPtr<IArchiveExtractCallback> callback=cb;
-    cb->cancel=&cancel;
+    cb->cancel=&pipe.stop;
+    cb->pipe=&pipe;
     cb->password=unlocked?&password:NULL;
     cb->side=side;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory,NULL,CLSCTX_INPROC_SERVER,
         IID_IWICImagingFactory,(void **)&cb->factory))) return;
     CAgent *agent=new CAgent;
     CMyComPtr<IInFolderArchive> owner=agent;
-    if (owner->Open(NULL,path,L"",NULL,cb)!=S_OK || cancel) return;
+    if (owner->Open(NULL,path,L"",NULL,cb)!=S_OK || pipe.stop) return;
+    cb->cancel=&pipe.cancel;
     IInArchive *arc=agent->GetArchive();
     UInt32 count=0;
     if (!arc || arc->GetNumberOfItems(&count)!=S_OK) return;
-    for (auto &job : batch) {
-      if (job.real>=count) continue;
-      UInt64 size=0;
-      bool defined=false;
-      if (agent->GetArc().GetItem_Size(job.real,size,defined)!=S_OK ||
-          !defined || !size || size>kMaxBytes) continue;
-      cb->jobs[job.real]=&job;
+    for (;;) {
+      std::vector<Job> batch;
+      {
+        std::unique_lock<std::mutex> guard(pipe.mutex);
+        pipe.busy=false;
+        pipe.wake.wait(guard,[this]{return pipe.stop || !pipe.next.empty();});
+        if (pipe.stop) return;
+        pipe.busy=true;
+        pipe.cancel=false;
+        batch.swap(pipe.next);
+      }
+      cb->jobs.clear();
+      for (auto &job : batch) {
+        if (pipe.cancel) break;
+        if (job.real>=count) continue;
+        UInt64 size=0;
+        bool defined=false;
+        if (agent->GetArc().GetItem_Size(job.real,size,defined)!=S_OK ||
+            !defined || !size || size>kMaxBytes) continue;
+        cb->jobs[job.real]=&job;
+      }
+      // One sorted Extract call lets solid archives share decompression work.
+      std::vector<UInt32> ids;
+      for (auto &pair : cb->jobs) ids.push_back(pair.first);
+      if (!ids.empty() && !pipe.cancel) arc->Extract(ids.data(),(UInt32)ids.size(),0,callback);
+      cb->current=NULL;
+      cb->output.Release();
     }
-    std::vector<UInt32> ids;
-    for (auto &pair : cb->jobs) ids.push_back(pair.first);
-    if (!ids.empty() && !cancel) arc->Extract(ids.data(),(UInt32)ids.size(),0,callback);
+  }
+
+  void Submit(std::vector<Job> &jobs) {
+    if (jobs.empty() || pipe.stop) return;
+    for (auto &job:jobs) running.push_back(job.index);
+    {
+      std::lock_guard<std::mutex> guard(pipe.mutex);
+      pipe.next.swap(jobs);
+    }
+    if (!thread.joinable()) {
+      try {
+        thread=std::thread([this] {
+          const HRESULT hr=CoInitializeEx(NULL,COINIT_MULTITHREADED);
+          if (SUCCEEDED(hr)) {
+            try { ReadLoop(); } catch (...) {}
+            CoUninitialize();
+          }
+          pipe.stop=true;
+        });
+      } catch (...) { pipe.stop=true; }
+    }
+    pipe.wake.notify_all();
   }
 
   void Put(Job &job) {
@@ -302,7 +420,7 @@ struct CThumbnailState {
     if (!bmp) return;
     memcpy(bits,job.pixels.data(),job.pixels.size());
     Entry &entry=items[job.index];
-    if (cached.size()<kMaxSlots) {
+    if (cached.size()<capacity) {
       entry.slot=ImageList_Add(list,bmp,NULL);
       if (entry.slot>=0) cached.push_back(job.index);
     } else {
@@ -321,12 +439,36 @@ struct CThumbnailState {
   }
 };
 
-void CPanel::StopThumbnails()
+bool CPanel::ZoomIcons(int delta)
+{
+  if (!_folder) return false;
+  if (!_zoom) _zoom=NDesk::Read(L"ThumbnailSize",64);
+  _wheelDelta+=delta;
+  int steps=_wheelDelta/WHEEL_DELTA;
+  _wheelDelta%=WHEEL_DELTA;
+  if (!steps) return true;
+  int level=0;
+  while (level<4 && (unsigned)kSizes[level]<_zoom) ++level;
+  level=(std::max)(0,(std::min)(4,level+steps));
+  const unsigned size=(unsigned)kSizes[level];
+  if (_zoom!=size || _listViewMode!=0) {
+    const int focus=_listView.GetFocusedItem();
+    StopThumbnails();
+    _zoom=size;
+    NDesk::Save(L"ThumbnailSize",size);
+    SetListViewMode(0);
+    if (focus>=0) _listView.EnsureVisible(focus,false);
+  }
+  return true;
+}
+
+void CPanel::StopThumbnails(bool retain)
 {
   CThumbnailState *s=_thumbs;
   if (!s) return;
-  ::KillTimer(*this,6381);
-  if (::IsWindow(_listView)) {
+  if (!s->attached && retain) return;
+  s->Interrupt(!retain);
+  if (s->attached && ::IsWindow(_listView)) {
     _listView.SetRedraw(false);
     _listView.SetImageList(s->system,LVSIL_NORMAL);
     ListView_SetIconSpacing((HWND)_listView,LOWORD(s->spacing),HIWORD(s->spacing));
@@ -343,8 +485,15 @@ void CPanel::StopThumbnails()
     }
     _listView.SetRedraw(true);
   }
-  _thumbs=NULL;
-  delete s;
+  s->attached=false;
+  if (retain) {
+    s->hiddenAt=GetTickCount();
+    ::SetTimer(*this,kRefresh,kRetainMs,NULL);
+  } else {
+    ::KillTimer(*this,kRefresh);
+    _thumbs=NULL;
+    delete s;
+  }
   if (_unlock && (::GetWindowLongPtrW(_unlock,GWL_STYLE)&WS_VISIBLE)) {
     ::ShowWindow(_unlock,SW_HIDE);
     RECT r={};
@@ -355,24 +504,38 @@ void CPanel::StopThumbnails()
 
 void CPanel::StartThumbnails()
 {
-  if (_thumbs || _listViewMode!=0 || !_folder || _parentFolders.IsEmpty()) return;
-  const CFolderLink &link=_parentFolders.Back();
-  if (link.IsVirtual || link.FilePath.IsEmpty()) return;
-  CMyUniquePtr<CThumbnailState> holder(new CThumbnailState);
-  CThumbnailState &s=*holder.get();
-  if (_folder->QueryInterface(IID_IArchiveFolderInternal,(void **)&s.internal)!=S_OK ||
-      !s.internal || s.internal->GetAgentFolder(&s.folder)!=S_OK || !s.folder) return;
+  if (_listViewMode!=0 || !_folder || (_thumbs && _thumbs->attached)) return;
   const int count=ListView_GetItemCount((HWND)_listView);
   if (count<=0) return;
-  s.items.resize((size_t)count+1);
-  s.path=fs2us(link.FilePath);
-  s.unlocked=link.UsePassword;
-  if (s.unlocked) s.password=link.Password;
-  s.names=NDesk::fileCP?NDesk::fileCP:NDesk::detected;
-  s.passwords=NDesk::passwordCP;
-  s.side=4*IconSize();
-  s.list=ImageList_Create(s.side,s.side,ILC_COLOR32,8,16);
-  if (!s.list) return;
+  if (!_zoom) _zoom=NDesk::Read(L"ThumbnailSize",64);
+  if (_zoom!=16 && _zoom!=32 && _zoom!=64 && _zoom!=128 && _zoom!=256) _zoom=64;
+  if (!_thumbs) {
+    CMyUniquePtr<CThumbnailState> holder(new CThumbnailState);
+    CThumbnailState &fresh=*holder.get();
+    if (!_parentFolders.IsEmpty()) {
+      const CFolderLink &link=_parentFolders.Back();
+      if (!link.IsVirtual && !link.FilePath.IsEmpty() &&
+          _folder->QueryInterface(IID_IArchiveFolderInternal,(void **)&fresh.internal)==S_OK &&
+          fresh.internal && fresh.internal->GetAgentFolder(&fresh.folder)==S_OK && fresh.folder) {
+        fresh.path=fs2us(link.FilePath);
+        fresh.unlocked=link.UsePassword;
+        if (fresh.unlocked) fresh.password=link.Password;
+        fresh.names=NDesk::fileCP?NDesk::fileCP:NDesk::detected;
+        fresh.passwords=NDesk::passwordCP;
+      }
+    }
+    fresh.items.resize((size_t)count+1);
+    fresh.side=MulDiv((int)_zoom,IconSize(),16);
+    const unsigned slots=_zoom<=32?4096u:kMaxSlots;
+    fresh.capacity=(std::min)(slots,(unsigned)((80u<<20)/(4*fresh.side*fresh.side)));
+    fresh.list=ImageList_Create(fresh.side,fresh.side,ILC_COLOR32,8,8);
+    if (!fresh.list) return;
+    _thumbs=holder.release();
+  }
+  CThumbnailState &s=*_thumbs;
+  s.attached=true;
+  s.first=s.last=-1;
+  s.step=s.side+3*IconSize();
   _listView.SetRedraw(false);
   for (int i=0;i<count;i++) {
     LVITEMW item={};
@@ -388,9 +551,11 @@ void CPanel::StartThumbnails()
     ListView_SetItem((HWND)_listView,&item);
   }
   s.system=ListView_GetImageList((HWND)_listView,LVSIL_NORMAL);
-  _thumbs=holder.release();
   _listView.SetImageList(s.list,LVSIL_NORMAL);
-  s.spacing=(DWORD)ListView_SetIconSpacing((HWND)_listView,6*IconSize(),7*IconSize());
+  const int cell=(std::max)(5*IconSize(),s.side+2*IconSize());
+  s.spacing=(DWORD)ListView_SetIconSpacing((HWND)_listView,cell,s.step);
+  if (s.folder) ::SetTimer(*this,kRefresh,40,NULL);
+  else ::KillTimer(*this,kRefresh);
   ListView_Arrange((HWND)_listView,LVA_DEFAULT);
   _listView.SetRedraw(true);
   _listView.InvalidateRect(NULL,true);
@@ -404,19 +569,7 @@ int CPanel::ThumbnailIcon(unsigned index)
   auto &entry=s.items[key];
   entry.age=++s.clock;
   if (entry.slot>=0) return entry.slot;
-  if (!entry.requested && index!=kParentIndex && s.pending.size()<kBatch) {
-    entry.requested=true;
-    if (IsPreviewImage(GetItemName(index))) {
-      const int real=s.folder->GetRealIndex(index);
-      bool locked=false;
-      if (real>=0 && Archive_GetItemBoolProp(s.folder->_agentSpec->GetArchive(),(UInt32)real,kpidEncrypted,locked)==S_OK) {
-        if (!locked || s.unlocked)
-          s.pending.push_back(Job{(UInt32)real,index,{}});
-        else s.locked=index;
-        ::SetTimer(*this,6381,80,NULL);
-      }
-    }
-  }
+  if (!entry.requested && index!=kParentIndex) s.settled=false;
   auto it=s.icons.find(entry.original);
   if (it!=s.icons.end()) return it->second;
   HICON icon=ImageList_GetIcon(s.system,entry.original,ILD_TRANSPARENT);
@@ -431,32 +584,87 @@ void CPanel::UpdateThumbnails()
 {
   CThumbnailState *s=_thumbs;
   if (!s || !_processNotify) return;
+  if (!s->attached) {
+    if ((DWORD)(GetTickCount()-s->hiddenAt)>=kRetainMs) StopThumbnails();
+    return;
+  }
+  if (!s->folder || s->pipe.stop) return;
+  HWND list=_listView;
+  RECT area={};
+  ::GetClientRect(list,&area);
+  if (!area.bottom || !area.right || !::IsWindowVisible(list)) return;
+  const int count=ListView_GetItemCount(list);
+  // LVA_DEFAULT arranges rows in display order. Locate the current page
+  // without walking thousands of off-screen items on every scroll event.
+  auto at=[list,count](int y) {
+    int lo=0,hi=count;
+    while (lo<hi) {
+      const int mid=lo+(hi-lo)/2;
+      RECT r={};
+      if (!ListView_GetItemRect(list,mid,&r,LVIR_BOUNDS)) break;
+      if (r.bottom<=y) lo=mid+1;
+      else hi=mid;
+    }
+    return lo;
+  };
+  const int first=at(0);
+  const int last=at(area.bottom+s->step-1);
+  if (first==s->first && last==s->last && s->settled) return;
+  s->settled=false;
+  if (s->first>=0 && (last<=s->first || first>=s->last)) s->Interrupt(false);
+  s->first=first;
+  s->last=last;
+
+  std::deque<Job> ready;
+  bool idle;
+  {
+    std::lock_guard<std::mutex> guard(s->pipe.mutex);
+    ready.swap(s->pipe.ready);
+    idle=!s->pipe.busy && s->pipe.next.empty();
+  }
+  if (!ready.empty()) {
+    s->pipe.wake.notify_all();
+    for (auto &job:ready) s->Put(job);
+    if (last>first) ListView_RedrawItems(list,first,last-1);
+  }
+  if (!idle || last<=first) return;
+  s->running.clear();
+  std::vector<Job> jobs;
+  const int page=last-first;
+  const unsigned limit=(std::min)(s->capacity,(unsigned)(3*page));
+  auto request=[&](int row,bool visible) {
+    const unsigned index=GetRealItemIndex(row);
+    if (index==kParentIndex || index>=s->items.size()-1) return;
+    auto &entry=s->items[index];
+    if (visible) entry.age=++s->clock;
+    if (entry.requested) return;
+    entry.requested=true;
+    if (!IsPreviewImage(GetItemName(index))) return;
+    const int real=s->folder->GetRealIndex(index);
+    bool encrypted=false;
+    if (real<0 || Archive_GetItemBoolProp(s->folder->_agentSpec->GetArchive(),
+        (UInt32)real,kpidEncrypted,encrypted)!=S_OK) return;
+    if (encrypted && !s->unlocked) s->locked=index;
+    else jobs.push_back(Job{(UInt32)real,index,{}});
+  };
+  for (int row=first;row<last && (unsigned)(row-first)<limit;row++) request(row,true);
+  // Prioritise the visible page over read-ahead. Never prefetch enough
+  // images to displace the visible page from the memory budget.
+  if (jobs.empty() && limit>(unsigned)page) {
+    unsigned remaining=limit-(unsigned)page;
+    for (int i=0;i<page && remaining;i++) {
+      if (last+i<count) { request(last+i,false); --remaining; }
+      if (remaining && first>i) { request(first-i-1,false); --remaining; }
+    }
+  }
   if (s->locked!=kParentIndex && !(::GetWindowLongPtrW(_unlock,GWL_STYLE)&WS_VISIBLE)) {
     ::ShowWindow(_unlock,SW_SHOWNOACTIVATE);
     RECT r={};
     ::GetClientRect(*this,&r);
     ChangeWindowSize(r.right,r.bottom);
   }
-  if (s->thread.joinable()) {
-    if (!s->finished) return;
-    s->thread.join();
-    for (auto &job : s->batch) s->Put(job);
-    s->batch.clear();
-    _listView.InvalidateRect(NULL,false);
-  }
-  if (s->pending.empty()) { ::KillTimer(*this,6381); return; }
-  s->pending.swap(s->batch);
-  s->finished=false;
-  try {
-    s->thread=std::thread([s] {
-      const HRESULT hr=CoInitializeEx(NULL,COINIT_MULTITHREADED);
-      if (SUCCEEDED(hr)) {
-        try { s->ReadBatch(); } catch (...) {}
-        CoUninitialize();
-      }
-      s->finished=true;
-    });
-  } catch (...) { s->batch.clear(); }
+  s->settled=jobs.empty();
+  s->Submit(jobs);
 }
 
 void CPanel::UnlockThumbnails()

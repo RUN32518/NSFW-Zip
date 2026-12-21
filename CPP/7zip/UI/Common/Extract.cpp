@@ -2,6 +2,9 @@
 // Extract.cpp
 
 #include "StdAfx.h"
+#ifdef NSFWZIP_PLANNER
+#include "../GUI/BatchView.h"
+#endif
 
 #include "../../../Common/StringConvert.h"
 
@@ -369,6 +372,9 @@ HRESULT Extract(
   CRecordVector<UInt64> arcSizes;
 
   unsigned numArcs = options.StdInMode ? 1 : arcPaths.Size();
+#ifdef NSFWZIP_PLANNER
+  NBatch::Board *board=static_cast<CExtractCallbackImp *>(extractCallback)->ProgressDialog->Tasks;
+#endif
 
   unsigned i;
   
@@ -376,6 +382,9 @@ HRESULT Extract(
   {
     NFind::CFileInfo fi;
     fi.Size = 0;
+#ifdef NSFWZIP_PLANNER
+    if (board && !board->Included(i)) { arcSizes.Add(0); continue; }
+#endif
     if (!options.StdInMode)
     {
       const FString arcPath = us2fs(arcPaths[i]);
@@ -397,6 +406,9 @@ HRESULT Extract(
       }
 #endif
     }
+#ifdef NSFWZIP_PLANNER
+    if (board) board->Included(i,&fi.Size);
+#endif
     arcSizes.Add(fi.Size);
     totalPackSize += fi.Size;
   }
@@ -448,6 +460,10 @@ HRESULT Extract(
     if (skipArcs[i])
       continue;
 #ifdef NSFWZIP_PLANNER
+    if (board && !board->Included(i)) continue;
+    // A preceding failed/skipped task can bypass the normal progress update.
+    if (board) ecs->LocalProgressSpec->InSize=totalPackProcessed;
+    NBatch::Task task(board,i,totalPackProcessed,arcSizes[i],desktop->ProgressDialog->Sync,planErrors);
     if (!jobs.Begin(i,planErrors)) { totalPackProcessed+=arcSizes[i]; continue; }
     ++tasks;
     const UInt32 issues=desktop->IssueCount;
@@ -562,6 +578,7 @@ retryArchive:
 #ifdef NSFWZIP_PLANNER
     if (NDesk::skip)
     {
+      task.skipped=true;
       planErrors+=NDesk::Tr(L"\u5df2\u8df3\u8fc7 ",L"Skipped ");
       planErrors+=arcPath;
       planErrors.Add_LF();
@@ -658,6 +675,9 @@ retryArchive:
                 )
             {
               skipArcs[(unsigned)index] = true;
+#ifdef NSFWZIP_PLANNER
+              if (board) board->Merge((unsigned)index);
+#endif
               correctionSize -= arcSizes[(unsigned)index];
             }
           }
@@ -705,6 +725,7 @@ retryArchive:
         #endif
 
 #ifdef NSFWZIP_PLANNER
+    if (board) board->Start(i,totalPackProcessed,fi.Size+arcLink.VolumesSize);
     jobs.Volumes(arcLink);
     ecs->Volumes=&arcLink.VolumePaths;
     CArchiveLink inner;
@@ -732,6 +753,7 @@ retryArchive:
       if (NDesk::retry) goto retryArchive;
       if (NDesk::skip)
       {
+        task.skipped=true;
         planErrors+=NDesk::Tr(L"\u5df2\u8df3\u8fc7 ",L"Skipped ");
         planErrors+=arcPath;
         planErrors.Add_LF();
@@ -773,6 +795,7 @@ retryArchive:
       if (NDesk::retry) goto retryArchive;
       if (NDesk::skip)
       {
+        task.skipped=true;
         planErrors+=NDesk::Tr(L"\u5df2\u8df3\u8fc7 ",L"Skipped ");
         planErrors+=arcPath;
         planErrors.Add_LF();
@@ -805,7 +828,8 @@ retryArchive:
       arcLink.Release();
       RINOK(faeCallback->SetCompleted(&totalPackProcessed))
     }
-    jobs.Finish(complete && !ecs->Incomplete && desktop->IssueCount==issues,planErrors);
+    task.ok=complete && !ecs->Incomplete && desktop->IssueCount==issues;
+    task.retained=!jobs.Finish(task.ok,planErrors);
 #endif
 
     if (!options.StdInMode)

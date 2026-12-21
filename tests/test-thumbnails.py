@@ -39,7 +39,7 @@ def ctl(hwnd, ident):
     user.EnumChildWindows(hwnd, child, 0)
     return matches[0] if matches else None
 
-def capture(w, file=None):
+def capture(w, file=None, orientation=False):
     rect = wt.RECT()
     user.GetClientRect(w,c.byref(rect))
     width,height = rect.right,rect.bottom
@@ -54,6 +54,12 @@ def capture(w, file=None):
         buf=c.create_string_buffer(size)
         info=struct.pack('<IiiHHIIiiII',40,width,height,1,32,0,size,0,0,0,0)
         assert gdi.GetDIBits(mem,bmp,0,height,buf,info,0)
+        if orientation:
+            # The generated TIFF has red at the left and blue at the right.
+            # Orientation 6 must render red above blue, not side-by-side.
+            top=buf.raw.find(colors[0])
+            bottom=buf.raw.find(colors[1])
+            return top>=0 and bottom>=0 and top-bottom>width*4*8
         if file:
             (OUT/file).write_bytes(struct.pack('<2sIHHI',b'BM',54+size,0,0,54)+info+buf.raw)
         return [buf.raw.count(color) for color in colors]
@@ -72,10 +78,23 @@ def prompt(action, password):
     wait(lambda:not user.IsWindow(dialog))
     time.sleep(.22)
 
+def oriented_tiff():
+    # One RGB strip, 96 by 32, EXIF orientation 6 (clockwise 90 degrees).
+    offset=8+2+11*12+4
+    tags=[(256,4,1,96),(257,4,1,32),(258,3,3,offset),(259,3,1,1),
+          (262,3,1,2),(273,4,1,offset+6),(274,3,1,6),(277,3,1,3),
+          (278,4,1,32),(279,4,1,96*32*3),(284,3,1,1)]
+    return (b'II'+struct.pack('<HIH',42,8,len(tags))+
+            b''.join(struct.pack('<HHII',*t) for t in tags)+struct.pack('<IHHH',0,8,8,8)+
+            ((colors[0][::-1]*32+colors[2][::-1]*32+colors[1][::-1]*32)*32))
+
 def exercise(name, args):
     global proc
     path=OUT/name
-    if name=='pages.zip':
+    if name=='orientation.zip':
+        with zipfile.ZipFile(path,'w') as z:
+            z.writestr('oriented.tif',oriented_tiff())
+    elif name=='pages.zip':
         def chunk(kind, data):
             return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data))
         def png(color):
@@ -181,7 +200,28 @@ def exercise(name, args):
             capture(panel,name+'-panel.bmp')
         wait(lambda:min(capture(view))>400)
         assert not ctl(main,6384)
+        if name=='orientation.zip':
+            assert capture(view,orientation=True)
+            print('PASS TIFF orientation 6',flush=True)
+        if name=='plain.zip':
+            previous=capture(view)[0]
+            for direction,size in [(-1,32),(-1,16),(-1,16),(1,32),(1,64),(1,128),(1,256),(1,256),(-1,128),(-1,64)]:
+                send(view,0x20a,((direction*120 & 65535)<<16)|8,None)
+                with profile_key() as key:
+                    assert winreg.QueryValueEx(key,'ThumbnailSize')[0]==size
+                pixels=wait(lambda:capture(view)[0] or None)
+                if size==128:
+                    change(details,1)
+                    change(large,0)
+                    wait(lambda:capture(view)[0]==pixels)
+                assert min(previous,pixels)>100 and (previous==pixels or
+                    (pixels>previous)==(direction>0)),(size,previous,pixels)
+                previous=pixels
+            print('PASS Ctrl+wheel, size limits, persistence and details toggle',flush=True)
         if name=='pages.zip':
+            for key in (35,36,35,36,35,36):
+                user.PostMessageW(view,256,key,0)
+                user.PostMessageW(view,257,key,0)
             for key in (35,36):
                 user.PostMessageW(view,256,key,0)
                 user.PostMessageW(view,257,key,0)
@@ -205,7 +245,7 @@ if len(sys.argv)>1:
     exercise('double-click.zip',['-p'+secret,'-mem=AES256'])
     sys.exit(0)
 
-for case, args in [('plain.zip',[]),('pages.zip',[]),('secure.zip',['-p'+secret,'-mem=AES256']),
+for case, args in [('plain.zip',[]),('pages.zip',[]),('orientation.zip',[]),('secure.zip',['-p'+secret,'-mem=AES256']),
                    ('classic.zip',['-p'+secret,'-mem=ZipCrypto']),('solid.7z',['-p'+secret,'-ms=on']),
                    ('headers.7z',['-p'+secret,'-mhe=on'])]:
     exercise(case,args)

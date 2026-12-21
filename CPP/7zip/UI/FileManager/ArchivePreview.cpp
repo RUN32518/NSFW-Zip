@@ -2,6 +2,7 @@
 #include "StdAfx.h"
 #pragma warning(push,3)
 #include <string>
+#include <stddef.h>
 #include <Shlwapi.h>
 #include <algorithm>
 #include <vector>
@@ -11,7 +12,29 @@
 #include "Desktop.h"
 
 namespace NPreview {
-// Retain only the first few names in natural order, even for a large archive.
+// Select shallow items first. Once the bounded sample is complete, present
+// each subtree together. No full copy of the archive tree is needed.
+static unsigned Depth(const std::wstring &s)
+{
+  return (unsigned)std::count(s.begin(),s.end(),L'\\')-(s.back()==L'\\'?1u:0u);
+}
+
+static bool TreeLess(const std::wstring &a,const std::wstring &b)
+{
+  for (size_t pos=0;;) {
+    if (pos==a.size() || pos==b.size()) return a.size()<b.size();
+    const size_t x=a.find(L'\\',pos), y=b.find(L'\\',pos);
+    if ((x==a.npos)!=(y==b.npos)) return x!=a.npos;
+    const std::wstring left=a.substr(pos,x-pos), right=b.substr(pos,y-pos);
+    if (left!=right) {
+      const int cmp=StrCmpLogicalW(left.c_str(),right.c_str());
+      return cmp ? cmp<0 : left<right;
+    }
+    if (x==a.npos) return false;
+    pos=x+1;
+  }
+}
+
 class Sample
 {
 public:
@@ -25,19 +48,8 @@ public:
     if (s.empty()) return;
     auto it=std::lower_bound(values.begin(),values.end(),s,[this](const std::wstring &a,const std::wstring &b) {
       if (tree) {
-        // Sort each segment independently so folders precede their children.
-        for (size_t pos=0;;) {
-          if (pos==a.size() || pos==b.size()) return a.size()<b.size();
-          size_t x=a.find(L'\\',pos), y=b.find(L'\\',pos);
-          if ((x==a.npos)!=(y==b.npos)) return x!=a.npos;
-          const std::wstring left=a.substr(pos,x-pos), right=b.substr(pos,y-pos);
-          if (left!=right) {
-            int cmp=StrCmpLogicalW(left.c_str(),right.c_str());
-            return cmp ? cmp<0 : left<right;
-          }
-          if (x==a.npos) return false;
-          pos=x+1;
-        }
+        const unsigned da=Depth(a), db=Depth(b);
+        return da==db ? TreeLess(a,b) : da<db;
       }
       const bool ad=a.back()==L'\\', bd=b.back()==L'\\';
       if (ad!=bd) return ad;
@@ -111,7 +123,8 @@ static bool List(Request &r)
       if (!dir && roots.values.size()==1) inside.Add(s);
     } else roots.Add(s);
   }
-  const bool single=!roots.more && roots.values.size()==1 && !inside.values.empty();
+  if (tree) std::sort(roots.values.begin(),roots.values.end(),TreeLess);
+  const bool single=!tree && !roots.more && roots.values.size()==1 && !inside.values.empty();
   const Sample &sample=single?inside:roots;
   r.more=sample.more?1:0;
   r.folders=(unsigned)std::count_if(roots.values.begin(),roots.values.end(),[](const std::wstring &s){return s.back()==L'\\';});
@@ -128,26 +141,9 @@ static bool List(Request &r)
     // Retain internal path separators, but don't display the folder marker.
     const size_t length=s.size()-(isDir?1:0);
     std::wstring line;
-    size_t first=0;
-    if (tree) {
-      const size_t last=s.substr(0,length).rfind(L'\\');
-      if (last!=s.npos) {
-        first=last+1;
-        // Draw vertical guides only where there is another visible sibling.
-        size_t parent=0;
-        while (parent<first && line.size()<32) {
-          const size_t sep=s.find(L'\\',parent);
-          const bool leaf=sep==last;
-          const size_t subtree=leaf?s.size():s.find(L'\\',sep+1)+1;
-          size_t n=r.shown+1;
-          if (!leaf || isDir)
-            while (n<sample.values.size() && sample.values[n].compare(0,subtree,s,0,subtree)==0) ++n;
-          const bool sibling=n<sample.values.size() && sample.values[n].compare(0,sep+1,s,0,sep+1)==0;
-          line+=leaf?(sibling?L"├─ ":L"└─ "):(sibling?L"│  ":L"   ");
-          parent=sep+1;
-        }
-      }
-    }
+    const unsigned depth=tree?Depth(s):0;
+    r.depth[r.shown]=(Byte)depth;
+    const size_t first=depth?s.rfind(L'\\',length-1)+1:0;
     for (size_t i=first;i<length;i++) {
       wchar_t c=s[i];
       if (line.size() >= 52) {
@@ -165,15 +161,33 @@ static bool List(Request &r)
 
 int ReadMenu(const UString &mapping)
 {
-  if (!mapping.IsPrefixedBy(L"Local\\NSFWZipPreview2-") || mapping.Len()>90) return 1;
+  // Explorer may keep the previous DLL loaded until the next sign-in.
+  // V2 ends immediately before depth[]. Never write V3 fields into its view.
+  const bool legacy=mapping.IsPrefixedBy(L"Local\\NSFWZipPreview2-");
+  if ((!legacy && !mapping.IsPrefixedBy(MappingPrefix)) || mapping.Len()>90) return 1;
+  const size_t size=legacy?offsetof(Request,depth):sizeof(Request);
   HANDLE h=OpenFileMappingW(FILE_MAP_READ|FILE_MAP_WRITE,FALSE,mapping);
   if (!h) return 1;
-  Request *r=(Request *)MapViewOfFile(h,FILE_MAP_READ|FILE_MAP_WRITE,0,0,sizeof(Request));
+  void *view=MapViewOfFile(h,FILE_MAP_READ|FILE_MAP_WRITE,0,0,size);
   CloseHandle(h);
-  if (!r) return 1;
+  if (!view) return 1;
+  Request r={};
+  memcpy(r.path,view,sizeof(r.path));
   bool ok=false;
-  try { ok=List(*r); } catch (...) {}
-  UnmapViewOfFile(r);
+  try {
+    ok=List(r);
+    if (ok && legacy) {
+      for (unsigned i=0;i<r.shown;++i) {
+        const unsigned len=(unsigned)wcslen(r.lines[i]);
+        const unsigned space=ARRAYSIZE(r.lines[i])-1-len;
+        const unsigned indent=(std::min)(2u*r.depth[i],space);
+        memmove(r.lines[i]+indent,r.lines[i],(len+1)*sizeof(wchar_t));
+        std::fill_n(r.lines[i],indent,L' ');
+      }
+    }
+    if (ok) memcpy(view,&r,size);
+  } catch (...) { ok=false; }
+  UnmapViewOfFile(view);
   return ok ? 0 : 1;
 }
 }

@@ -1,0 +1,44 @@
+// NSFW-Zip desktop batch extraction. The dialog owns the board across retry passes.
+#pragma once
+#include "../../../Common/MyString.h"
+
+class CProgressSync;
+namespace NBatch {
+UString Leader(const UString &path);
+class Board {
+  struct State;
+  State *s;
+  Board(const Board &);
+  Board &operator=(const Board &);
+public:
+  Board();
+  ~Board();
+  bool Init(const UStringVector &paths, bool remove);
+  bool Included(unsigned i, UInt64 *size = NULL);
+  void Merge(unsigned index);
+  void Start(unsigned i, UInt64 offset, UInt64 bytes);
+  void Record(unsigned i, bool ok, bool skipped, bool retained, const UString &reason);
+  void Attach(HWND parent, HWND anchor, int unit);
+  void Layout(int x, int y, int width, int height);
+  void Refresh(CProgressSync &sync);
+  bool Finish(CProgressSync &sync);
+  bool Click(unsigned id);
+  bool Notify(LPNMHDR hdr);
+  bool Retry = false;
+  bool HasProblems() const;
+  void PrepareRetry();
+};
+
+// A task can leave the extraction loop via multiple continue and return paths.
+class Task {
+  Board *board;
+  unsigned index;
+  CProgressSync &sync;
+  const UString &errors;
+  unsigned offset, firstMessage;
+public:
+  bool ok = false, skipped = false, retained = false;
+  Task(Board *b, unsigned i, UInt64 start, UInt64 size, CProgressSync &log, const UString &messages);
+  ~Task();
+};
+}

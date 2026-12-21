@@ -435,8 +435,27 @@ def integration():
     initial=menu(sample)
     assert initial[0][1]==menu_title and not any("并删除" in s for _,s,_ in initial)
     assert sum(int(l=="1" and ("重命名解压" in s or s=="自动解压")) for l,s,_ in initial)==5
-    editor(sample)
     import psutil
+    before=set(psutil.pids())
+    menu(sample,'NSFWZip.Preview.0')
+    opened=None
+    for _ in range(100):
+        time.sleep(.05)
+        for pid in set(psutil.pids())-before:
+            try:
+                candidate=psutil.Process(pid)
+                if Path(candidate.exe())!=APP/'NSFW-Zip.exe':continue
+            except psutil.Error:continue
+            for w in windows(pid):
+                if str(sample) in label(w):
+                    opened=candidate
+                    user.PostMessageW(w,16,0,0)
+                    break
+            if opened:break
+        if opened:break
+    assert opened and opened.wait(5)==0
+    print("PASS invoking the preview opens the selected archive",flush=True)
+    editor(sample)
     shapes={}
     for i in range(16):
         d=fixture('shell'+str(i))
@@ -485,6 +504,109 @@ def integration():
     print("T37/38 object filtering, English labels and FM parameters PASS")
 
 
+def batch_board():
+    d=fixture('board')
+    good=d/'A-good.zip'
+    bad=d/'B-invalid.zip'
+    writezip(good,[('a.txt','first')])
+    bad.write_bytes(b'invalid')
+    locked=make('C-board','board-secret.txt',pw=password.encode())
+    locked=locked.rename(d/locked.name)
+    p=subprocess.Popen([g,'--here',good,bad,locked,'--delete'],cwd=d)
+    end=time.monotonic()+15
+    retry=False
+    prompts=set()
+    try:
+        while p.poll() is None:
+            time.sleep(.04)
+            assert time.monotonic()<end,[(label(w),label(get(w,6501)),label(get(w,2))) for w in windows(p.pid)]
+            for w in windows(p.pid):
+                if not user.IsWindowEnabled(w): continue
+                if get(w,6305) and get(w,120) and (w,retry) not in prompts:
+                    prompts.add((w,retry))
+                    if retry:
+                        choose(w,6307,65001)
+                        put(get(w,120),password)
+                        click(w)
+                    else:
+                        click(w,6311)
+                if not get(w,6500) or '关闭' not in label(get(w,2)): continue
+                if not user.IsWindowVisible(get(w,6504)): continue
+                counts=label(get(w,6501))
+                view=get(w,6504)
+                check=get(w,6508)
+                if not retry:
+                    assert send(view,0x1004,0,None)==3,counts
+                    assert send(view,0x100c,-1,2)==1
+                    for expected in (2,3,2):
+                        send(check,245,0,None)
+                        assert send(view,0x1004,0,None)==expected,label(get(w,6509))
+                        assert send(view,0x100c,-1,2)==int(expected==3)
+                        assert label(get(w,6501))==counts
+                    send(get(w,6500),245,0,None)
+                    assert not user.IsWindowVisible(view)
+                    send(get(w,6500),245,0,None)
+                    assert user.IsWindowVisible(view) and send(view,0x1004,0,None)==2
+                    assert '完成 1/3' in counts and '失败 1' in counts and '跳过 1' in counts,counts
+                    assert not good.exists() and bad.exists() and locked.exists()
+                    writezip(bad,[('b.txt','second')])
+                    writezip(good,[('never.txt','do not process twice')])
+                    retry=True
+                    click(w,6505)
+                elif '完成 3/3' in counts:
+                    assert send(check,240,0,None)==1 and send(view,0x1004,0,None)==0
+                    assert '暂无' in label(get(w,6509))
+                    send(check,245,0,None)
+                    assert send(view,0x1004,0,None)==3
+                    user.PostMessageW(w,16,0,0)
+    finally:
+        if p.poll() is None: p.kill();p.wait()
+    assert p.returncode==0 and retry and len(prompts)==2,(p.returncode,retry,len(prompts))
+    assert good.exists() and not bad.exists() and not locked.exists()
+    assert (d/'b.txt').is_file() and (d/'board-secret.txt').is_file() and not (d/'never.txt').exists()
+    print('PASS live filter, selection, batch details, password skip, repair, selective retry and source deletion',flush=True)
+
+def batch_removal():
+    d=fixture('batch-volumes')
+    vols=split(d)
+    held=d/'a.zip'
+    writezip(held,[('a.txt','first')])
+    with held.open('rb'):
+        p=subprocess.Popen([g,'--here',held,*vols,'--delete'],cwd=d)
+        end=time.monotonic()+9
+        checked=filtered=False
+        try:
+            while p.poll() is None:
+                assert time.monotonic()<end
+                time.sleep(.05)
+                for w in windows(p.pid):
+                    if not get(w,6500): continue
+                    if '关闭' not in label(get(w,2)):
+                        if not filtered:
+                            send(get(w,6500),245,0,None)
+                            send(get(w,6508),245,0,None)
+                            assert send(get(w,6504),0x1004,0,None)==0
+                            filtered=True
+                        continue
+                    if not user.IsWindowVisible(get(w,6504)): continue
+                    summary=label(get(w,6501))
+                    assert '完成 2/2' in summary and '失败 0' in summary,summary
+                    assert filtered and send(get(w,6504),0x1004,0,None)==1
+                    send(get(w,6508),245,0,None)
+                    assert send(get(w,6504),0x1004,0,None)==2
+                    assert not user.IsWindowEnabled(get(w,6505))
+                    assert user.IsWindowEnabled(get(w,6507))
+                    assert user.IsWindowEnabled(get(w,6506))
+                    checked=True
+                    user.PostMessageW(w,16,0,0)
+        finally:
+            if p.poll() is None: p.kill();p.wait()
+    assert checked and p.returncode and held.exists() and (d/'a.txt').is_file()
+    assert not any(v.exists() for v in vols)
+    assert (d/'set.bin').read_bytes()==(d/'set.original').read_bytes()
+    print('PASS single row per volume group, deletion-only failure excludes retry',flush=True)
+
+
 def faults():
     log=OUT/'open.log'
     os.environ['NSFW_TEST_LOG']=str(log)
@@ -529,6 +651,8 @@ if __name__=="__main__":
         if sys.argv[1:]==["--faults"]:
             faults()
         else:
+            batch_board()
+            batch_removal()
             outputs()
             volumes()
             safety()

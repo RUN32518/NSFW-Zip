@@ -16,7 +16,8 @@ public:
   void Volumes(const CArchiveLink &link);
   HRESULT Expand(const CArchiveLink &outer,CArchiveLink &inner,COpenOptions &open,
       IOpenCallbackUI *callback,IFolderArchiveExtractCallback *ui,CArchiveExtractCallback *ecs,UString &error);
-  void Finish(bool complete,UString &errors);
+  // False only when extraction succeeded but source removal did not.
+  bool Finish(bool complete,UString &errors);
   void Report(UString &errors);
 };
 }

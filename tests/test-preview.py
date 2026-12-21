@@ -1,5 +1,9 @@
 """Probe the portable shell extension with generated fixtures and a private hive."""
 import ctypes
+import mmap
+import uuid
+import os
+import time
 import shutil
 import struct
 import subprocess
@@ -54,9 +58,11 @@ def run(lab):
         if rows:
             assert top[-1] == '0|--|' and top[-2] == rows[-1], top
             assert top[top.index(rows[0]) - 1] == '0|--|', top
-        for i, row in enumerate(rows):
-            assert row.startswith('0|') and row.endswith('|NSFWZip.Preview.' + str(i)), row
-        return [row.split('|')[1].strip() for row in rows]
+        assert len(rows) <= 1, rows
+        if not rows:
+            return []
+        assert rows[0].endswith('|NSFWZip.Preview.0'), rows
+        return rows[0].split('|')[1].split('\t')
 
     def make(name, entries):
         path = lab / (name + '.zip')
@@ -70,14 +76,98 @@ def run(lab):
 
     configure(None, tree=None, limit=None)
     pictures = make('测试', ['10.bmp', '2.bmp', '1.bmp', 'nested/5.bmp', '说明.txt'])
+    # Each round uses a new context menu inside the same DLL host.
+    # Disable only our disposable helper, then change the synthetic archive.
+    def cache(mode):
+        sample = make('cache-'+mode, ['cached.bmp'])
+        helper = app / 'NSFW-Zip.exe'
+        parked = app / 'parked.exe'
+        with subprocess.Popen([PROBE, app / 'NSFW-ZipShell.dll', sample, '--cache-test'],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding='utf-8') as proc:
+            def rows():
+                lines = []
+                for line in proc.stdout:
+                    if line.strip() == 'READY':
+                        return ''.join(lines)
+                    lines.append(line)
+                raise AssertionError(lines)
+            try:
+                assert 'cached.bmp' in rows()
+                helper.rename(parked)
+                proc.stdin.write('1')
+                proc.stdin.flush()
+                assert 'cached.bmp' in rows()
+                if mode == 'ttl':
+                    time.sleep(30.1)
+                elif mode == 'replace':
+                    stamp = sample.stat()
+                    replacement = sample.with_suffix('.tmp')
+                    replacement.write_bytes(sample.read_bytes())
+                    os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                    replacement.replace(sample)
+                elif mode == 'settings':
+                    configure(1, tree=0, limit=2)
+                else:
+                    with zipfile.ZipFile(sample, 'a') as z:
+                        z.writestr('added.txt', b'a')
+                proc.stdin.write('2')
+                proc.stdin.flush()
+                assert 'cached.bmp' not in rows()
+                assert proc.wait(5) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                if parked.exists():
+                    parked.rename(helper)
+        if mode == 'update':
+            assert 'added.txt' in menu(sample)
+        print('PASS shell cache hit and invalidation', mode, flush=True)
+    cache('update')
+    cache('replace')
+    if os.environ.get('NSFW_PREVIEW_TTL'):
+        cache('ttl')
+    cache('settings')
+    configure(1, tree=1, limit=6)
+    # A pre-upgrade DLL may still use the shorter V2 mapping. Verify that
+    # the new reader returns rows without writing the additional depth array.
+    tag = 'Local\\NSFWZipPreview2-' + str(uuid.uuid4())
+    v2_size = 4096*2 + 4*4 + 8 + 30*80*2 + 4 + 30*20*2
+    with mmap.mmap(-1, v2_size+32, tagname=tag) as view:
+        path = str(pictures).encode('utf-16-le')
+        view[:len(path)] = path
+        view[v2_size:] = b'X'*32
+        subprocess.run([app/'NSFW-Zip.exe','--menu-preview',tag],check=True,timeout=5)
+        assert view[v2_size:] == b'X'*32
+        assert '  5.bmp' in view[8216:13016].decode('utf-16-le')
     tree = menu(pictures)
-    assert tree[1:3] == ['nested', '└─ 5.bmp'] and len(tree) == 7, tree
+    assert tree[1:3] == ['nested', '  5.bmp'] and len(tree) == 7, tree
     configure(1, tree=1, limit=3)
     tree = menu(make('tree', ['A/B/20.bmp', 'A/B/1.bmp', 'A/C/', 'Z.txt']))
-    assert tree[1:] == ['A', '└─ B', '└─ 1.bmp'] and '…' in tree[0], tree
+    assert tree[1:] == ['A', '  B', 'Z.txt'] and '…' in tree[0], tree
     configure(1, tree=1, limit=6)
     tree = menu(lab / 'tree.zip')
-    assert tree[1:] == ['A', '├─ B', '│  ├─ 1.bmp', '│  └─ 20.bmp', '└─ C', 'Z.txt'], tree
+    assert tree[1:] == ['A', '  B', '    1.bmp', '    20.bmp', '  C', 'Z.txt'], tree
+    # Allocate the six slots by depth, but put children below their parents.
+    def check_tree(name, paths, expected):
+        preview = menu(make(name, paths))
+        assert preview[1:] == expected, (name, preview)
+    photos = [f'{i}.jpg' for i in range(1, 9)]
+    check_tree('single-folder', ['Album/'+n for n in photos],
+               ['Album'] + ['  '+n for n in photos[:5]])
+    check_tree('mixed', ['新建文件夹/', '新建文件夹/30.jpg'] + photos, ['新建文件夹'] + photos[:5])
+    check_tree('one-free', ['A/hidden.jpg'] + photos[:4], ['A','  hidden.jpg'] + photos[:4])
+    check_tree('two-big', ['B/'+n for n in photos] + ['A/'+n for n in photos],
+               ['A'] + ['  '+n for n in photos[:4]] + ['B'])
+    check_tree('chain', ['A/B/C/'+n for n in photos],
+               ['A','  B','    C','      1.jpg','      2.jpg','      3.jpg'])
+    paths = ['A/B/C/D/hidden.jpg'] + ['Z/'+n for n in photos]
+    for reverse in (False,True):
+        check_tree('breadth'+str(reverse), paths[::-1] if reverse else paths,
+                   ['A','  B','Z','  1.jpg','  2.jpg','  3.jpg'])
+    check_tree('short', ['A/only.jpg'], ['A', '  only.jpg'])
+    check_tree('natural', ['t.txt','A/10.jpg','A/2.jpg','A/1.jpg','Z/4.jpg'],
+               ['A','  1.jpg','  2.jpg','  10.jpg','Z','t.txt'])
+    print('PASS shallow selection, indented ordering, native icons and whole-item highlight')
     configure(1, limit=1)
     assert menu(pictures)[1:] == ['nested']
     configure(1, limit=30)
@@ -137,8 +227,8 @@ def run(lab):
     assert '|NSFWZip.SubPreview.0' in entries[1] and entries[-1].endswith('|NSFWZipOpen'), entries
     configure(0, layout=level([26,27], [27,254,26]) + child)
     entries = menu(pictures, True)
-    assert '|NSFWZip.Preview.0' in entries[0] and 'Portable' in entries[7], entries
-    assert sum('Preview.' in row for row in entries)==12
+    assert '|NSFWZip.Preview.0' in entries[0] and 'Portable' in entries[2], entries
+    assert sum('Preview.' in row for row in entries)==2
     configure(1, layout=level([26], [26]) + level([16], [16], True))
     assert not any('Preview.' in row for row in menu(pictures, True))
     print('PASS: migration, both levels, preview ordering, switches, separators and Windows icons')

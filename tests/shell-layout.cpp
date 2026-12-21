@@ -31,6 +31,74 @@ static std::vector<DWORD> Pixels(HBITMAP bmp) {
   return pixels;
 }
 
+// Render exactly the messages delivered by the Windows context menu host.
+static int CheckPreview(IContextMenu *context, HMENU menu, const MENUITEMINFOW &mi, const wchar_t *name) {
+  CHECK((mi.fType&MFT_OWNERDRAW) && mi.dwItemData && !mi.hbmpUnchecked);
+  ComPtr<IContextMenu2> cm2;
+  ComPtr<IContextMenu3> cm3;
+  CHECK(SUCCEEDED(context->QueryInterface(IID_PPV_ARGS(&cm2))));
+  CHECK(SUCCEEDED(context->QueryInterface(IID_PPV_ARGS(&cm3))));
+  MEASUREITEMSTRUCT m={ODT_MENU,0,mi.wID,0,0,mi.dwItemData};
+  CHECK(cm2->HandleMenuMsg(WM_MEASUREITEM,0,(LPARAM)&m)==S_OK);
+  MEASUREITEMSTRUCT foreign={ODT_MENU,0,mi.wID,0,0,1};
+  CHECK(cm2->HandleMenuMsg(WM_MEASUREITEM,0,(LPARAM)&foreign)!=S_OK);
+  std::vector<std::wstring> lines(1);
+  for (const wchar_t *p=name;*p;++p) {
+    if (*p==L'\n') lines.emplace_back();
+    else lines.back()+=*p;
+  }
+  const int w=m.itemWidth,h=m.itemHeight,cy=GetSystemMetrics(SM_CYSMICON),cx=GetSystemMetrics(SM_CXSMICON);
+  const int row=h/(int)lines.size();
+  CHECK(w>cx && w<=4096 && row>=cy && row<=cy*3 && h==row*(int)lines.size());
+  BITMAPINFO bi={};
+  bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+  bi.bmiHeader.biWidth=w;
+  bi.bmiHeader.biHeight=-h;
+  bi.bmiHeader.biPlanes=1;
+  bi.bmiHeader.biBitCount=32;
+  HDC dc=CreateCompatibleDC(NULL);
+  void *bits=NULL;
+  HBITMAP buffer=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,&bits,NULL,0);
+  HGDIOBJ prev=SelectObject(dc,buffer);
+  CHECK(dc && bits && prev);
+  for (int hot=0;hot<2;hot++) {
+    DRAWITEMSTRUCT d={ODT_MENU,0,mi.wID,ODA_DRAWENTIRE,hot?(UINT)ODS_SELECTED:0u,(HWND)menu,
+        dc,{0,0,w,h},mi.dwItemData};
+    LRESULT result=0;
+    CHECK(cm3->HandleMenuMsg2(WM_DRAWITEM,0,(LPARAM)&d,&result)==S_OK && result);
+    const int color=hot?COLOR_HIGHLIGHT:COLOR_MENU;
+    for(int y=0;y<h;++y) CHECK(GetPixel(dc,0,y)==GetSysColor(color));
+    // Compare each visible type icon to Windows' transparent rendering on
+    // both backgrounds, including the mask and indentation of child rows.
+    for(int i=1;i<(int)lines.size();++i) {
+      const auto &line=lines[i];
+      size_t spaces=line.find_first_not_of(L' ');
+      if (spaces==line.npos) continue;
+      const wchar_t *suffix=wcsrchr(line.c_str(),L'.');
+      if (line.find(L"LongPhoto")!=line.npos) suffix=L".jpg";
+      else if (line.back()==L'…') continue;
+      const std::wstring sample=std::wstring(L"item")+(suffix?suffix:L"");
+      SHFILEINFOW icon={};
+      CHECK(SHGetFileInfoW(sample.c_str(),suffix?FILE_ATTRIBUTE_NORMAL:FILE_ATTRIBUTE_DIRECTORY,
+          &icon,sizeof(icon),SHGFI_USEFILEATTRIBUTES|SHGFI_ICON|SHGFI_SMALLICON));
+      const int left=cx/5+1+cx/2+int(spaces/2)*cx;
+      const int top=i*row+(row-cy)/2;
+      if (left+cx<w) {
+        RECT r={0,0,cx,cy};
+        FillRect(dc,&r,GetSysColorBrush(color));
+        CHECK(DrawIconEx(dc,0,0,icon.hIcon,cx,cy,0,NULL,DI_NORMAL));
+        for(int y=0;y<cy;++y) for(int x=0;x<cx;++x)
+          CHECK(GetPixel(dc,x,y)==GetPixel(dc,left+x,top+y));
+      }
+      DestroyIcon(icon.hIcon);
+    }
+  }
+  SelectObject(dc,prev);
+  DeleteObject(buffer);
+  DeleteDC(dc);
+  return 0;
+}
+
 int wmain(int argc,wchar_t **argv) {
   CHECK(argc>=3);
   _setmode(_fileno(stdout),_O_U8TEXT);
@@ -61,6 +129,9 @@ int wmain(int argc,wchar_t **argv) {
   CHECK(SUCCEEDED(CLSIDFromString(NSFWZIP_WIDE(NSFWZIP_CLSID),&id)));
   ComPtr<IClassFactory> factory;
   CHECK(get && SUCCEEDED(get(id,IID_PPV_ARGS(&factory))));
+  const bool cache=argc==4 && !wcscmp(argv[3],L"--cache-test");
+  for (int round=0;round<(cache?3:1);++round) {
+  if (round) CHECK(getchar()!=EOF);
   ComPtr<IShellItem> item;
   ComPtr<IDataObject> data;
   CHECK(SUCCEEDED(SHCreateItemFromParsingName(argv[2],nullptr,IID_PPV_ARGS(&item))));
@@ -81,11 +152,11 @@ int wmain(int argc,wchar_t **argv) {
     if (!m) continue;
     bool lastSeparator=true;
     for (int i=0;i<GetMenuItemCount(m);i++) {
-      wchar_t name[512]={},verb[512]={};
+      wchar_t name[8192]={},verb[512]={};
       MENUITEMINFOW mi={sizeof(mi)};
-      mi.fMask=MIIM_ID|MIIM_SUBMENU|MIIM_FTYPE|MIIM_STRING|MIIM_CHECKMARKS;
+      mi.fMask=MIIM_ID|MIIM_SUBMENU|MIIM_FTYPE|MIIM_STRING|MIIM_CHECKMARKS|MIIM_DATA;
       mi.dwTypeData=name;
-      mi.cch=512;
+      mi.cch=ARRAYSIZE(name);
       CHECK(GetMenuItemInfoW(m,i,TRUE,&mi));
       if (mi.fType&MFT_SEPARATOR) {
         CHECK(!lastSeparator && i+1<GetMenuItemCount(m));
@@ -101,37 +172,20 @@ int wmain(int argc,wchar_t **argv) {
       CHECK(mi.wID>0 && mi.wID<=HRESULT_CODE(hr));
       context->GetCommandString(mi.wID-1,GCS_VERBW,nullptr,(LPSTR)verb,512);
       if (logo) {
-        const wchar_t *row=wcsstr(verb,L"Preview.");
-        const auto actual=Pixels(mi.hbmpUnchecked);
-        if (!row || !wcscmp(row,L"Preview.0")) CHECK(actual==expected);
-        else {
-          CHECK(!actual.empty() && actual!=expected);
-          const bool dir=!wcscmp(name,L"nested") || !wcscmp(name,L"新建文件夹");
-          const wchar_t *suffix=wcsrchr(name,L'.');
-          // This fixture's long image name is truncated before the extension.
-          if (!wcsncmp(name,L"LongPhoto",9)) suffix=L".jpg";
-          if (dir || suffix) {
-            std::wstring sample=L"probe";
-            if (!dir) sample+=suffix;
-            SHFILEINFOW icon={};
-            CHECK(SHGetFileInfoW(sample.c_str(),dir?FILE_ATTRIBUTE_DIRECTORY:FILE_ATTRIBUTE_NORMAL,
-                &icon,sizeof(icon),SHGFI_USEFILEATTRIBUTES|SHGFI_ICON|SHGFI_SMALLICON));
-            ICONINFO ii={};
-            CHECK(GetIconInfo(icon.hIcon,&ii));
-            CHECK(actual==Pixels(ii.hbmColor));
-            DeleteObject(ii.hbmColor);
-            DeleteObject(ii.hbmMask);
-            DestroyIcon(icon.hIcon);
-          }
+        if (wcsstr(verb,L"Preview.")) {
+          int code=CheckPreview(context.Get(),m,mi,name);
+          if (code) return code;
         }
+        else CHECK(Pixels(mi.hbmpUnchecked)==expected);
       }
+      for(wchar_t *p=name;*p;++p) if (*p==L'\n') *p=L'\t';
       wprintf(L"%d|%s|%s\n",level,name,verb);
       if (wcscmp(name,L"NSFW-Zip")==0 || wcscmp(name,L"NSFW-Zip Portable")==0) child=mi.hSubMenu;
       if (argc==4 && *verb && wcscmp(verb,argv[3])==0 && !mi.hSubMenu) action=(int)mi.wID-1;
     }
   }
   if (logo) CHECK(child && GetMenuItemCount(child)>0);
-  else if (argc==4) {
+  else if (!cache && argc==4) {
     CHECK(action>=0);
     CMINVOKECOMMANDINFO cmd={sizeof(cmd)};
     cmd.lpVerb=MAKEINTRESOURCEA(action);
@@ -139,5 +193,7 @@ int wmain(int argc,wchar_t **argv) {
     CHECK(SUCCEEDED(context->InvokeCommand(&cmd)));
   }
   DestroyMenu(menu);
+  if (cache) { wprintf(L"READY\n"); fflush(stdout); }
+  }
   return 0;
 }
