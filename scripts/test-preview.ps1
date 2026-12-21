@@ -29,6 +29,8 @@ Push-Location $root
 try {
     & $env:ComSpec /d /c ('call "' + $vars + '" && cl /nologo /EHsc /utf-8 /DNSFWZIP_PORTABLE /Fo:build\shell-layout-portable.obj /Fe:build\shell-layout-portable.exe tests\shell-layout.cpp shell32.lib user32.lib ole32.lib uuid.lib')
     if ($LASTEXITCODE) { throw 'Shell probe compilation failed' }
-    python -X utf8 tests/test-preview.py $engine
+    & $env:ComSpec /d /c ('call "' + $vars + '" && cl /nologo /EHsc /utf-8 /DPREVIEW_VIEWER_STUB /Fo:"'+$work+'\viewer.obj" /Fe:"'+$work+'\viewer.exe" tests\preview-engine.cpp')
+    if ($LASTEXITCODE) { throw 'Viewer probe compilation failed' }
+    python -X utf8 tests/test-preview.py $engine "$work\viewer.exe"
     if ($LASTEXITCODE) { throw 'Preview tests failed' }
 } finally { Pop-Location }

@@ -45,12 +45,14 @@ class CPreviewPage: public NControl::CPropertyPage
     using namespace NDesk;
     SetItemText(IDT_MENU_PREVIEW,Tr(L"请在“右键菜单”中设置“压缩文件预览”。",L"Configure Archive preview on the Context Menu tab."));
     SetItemText(IDT_VIEWER,Tr(L"图像查看器",L"Image viewer"));
-    SetItemText(IDC_VIEW_SYSTEM,Tr(L"使用 Windows 默认的图像查看器",L"Use the Windows default for each image type"));
-    SetItemText(IDC_VIEW_OTHER,Tr(L"使用其他程序：",L"Use another program:"));
-    SetItemText(IDT_VIEW_NOTE,Tr(L"双击包内图片即可连续浏览。Honeyview 可直接读取支持的压缩包，其他情况会在临时目录中准备图片。",
-        L"Double-click an image to browse the archive. Honeyview can read supported archives directly. Other cases use a temporary folder for images."));
-    CheckButton(Read(L"UseImageViewer")?IDC_VIEW_OTHER:IDC_VIEW_SYSTEM,true);
-    SetItemText(IDE_VIEW_PATH,ViewerPath());
+    SetItemText(IDC_VIEW_SYSTEM,Tr(L"自动查找 Honeyview",L"Find Honeyview automatically"));
+    SetItemText(IDC_VIEW_OTHER,Tr(L"手动指定 Honeyview.exe：",L"Specify Honeyview.exe:"));
+    SetItemText(IDT_VIEW_NOTE,Tr(L"直接用 Honeyview 打开压缩包。加密图片由 Honeyview 询问密码。无法直读时，临时提取前会先询问。",
+        L"Honeyview opens archives directly and asks for passwords. Temporary extraction requires confirmation."));
+    const UString path=ViewerPath();
+    const bool manual=Read(L"UseImageViewer") && IsHoneyview(path);
+    CheckButton(manual?IDC_VIEW_OTHER:IDC_VIEW_SYSTEM,true);
+    SetItemText(IDE_VIEW_PATH,manual?path:FindHoneyview());
     EnablePath();
     ready=true;
     return CPropertyPage::OnInit();
@@ -61,7 +63,7 @@ class CPreviewPage: public NControl::CPropertyPage
       wchar_t path[MAX_PATH]={};
       OPENFILENAMEW of={};
       of.lStructSize=sizeof(of); of.hwndOwner=*this;
-      of.lpstrFilter=L"*.exe\0*.exe\0"; of.lpstrFile=path; of.nMaxFile=MAX_PATH;
+      of.lpstrFilter=L"Honeyview.exe\0Honeyview.exe\0"; of.lpstrFile=path; of.nMaxFile=MAX_PATH;
       of.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
       if (GetOpenFileNameW(&of)) SetItemText(IDE_VIEW_PATH,path);
       return true;
@@ -80,12 +82,11 @@ class CPreviewPage: public NControl::CPropertyPage
     UString path;
     GetItemText(IDE_VIEW_PATH,path);
     path.Trim();
-    if (custom && (path.Len()<6 || path[1]!=L':' || path[2]!=L'\\' ||
-        _wcsicmp(path.Ptr(path.Len()-4),L".exe") || (GetFileAttributesW(path)&FILE_ATTRIBUTE_DIRECTORY))) {
-      MessageBoxW(*this,Tr(L"请选择有效的查看器程序。",L"Choose a valid viewer executable."),L"NSFW-Zip",MB_ICONWARNING);
+    if (custom && !IsHoneyview(path)) {
+      MessageBoxW(*this,Tr(L"请选择有效的 Honeyview.exe。",L"Choose a valid Honeyview.exe."),L"NSFW-Zip",MB_ICONWARNING);
       return PSNRET_INVALID_NOCHANGEPAGE;
     }
-    if (!SaveViewerPath(path) || !Save(L"UseImageViewer",custom)) {
+    if ((custom && !SaveViewerPath(path)) || !Save(L"UseImageViewer",custom)) {
       MessageBoxW(*this,Tr(L"无法保存预览设置。",L"Could not save preview settings."),L"NSFW-Zip",MB_ICONERROR);
       return PSNRET_INVALID_NOCHANGEPAGE;
     }

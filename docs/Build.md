@@ -73,4 +73,4 @@ python -X utf8 tests/benchmark-release.py
 
 先执行 `.\scripts\build-desktop.ps1 -Portable`，再运行 `.\scripts\test-preview.ps1`。脚本使用隔离的便携配置和自动生成的样本，检查右键菜单、图标、排序、加密文件名和异常压缩包。图片测试在独立的源码副本中运行，检查 ZIP、固实 7z 和加密 7z 的临时图片内容、重名和起始位置。它不会注册扩展或启动外部查看器。
 
-手动测试时可自制一个包含 1.jpg、2.png、10.bmp、nested/5.png 和说明.txt 的 ZIP。在默认查看器为 Honeyview 的环境下双击 2.png，向后翻两张应看到 10.bmp 和 nested/5.png。再用支持目录翻页的其他查看器检查临时图片及退出后的清理。
+图片测试使用隔离的查看器替身，验证直读时只传递压缩包和图片路径，没有生成临时图片目录。手动测试可自行生成包含 1.jpg、2.png、10.bmp、nested/5.png 和说明.txt 的压缩包，分别使用 ZIP 传统加密、ZIP AES-256、7z 内容加密和 7z 文件名加密。双击 2.png，在 Honeyview 中输入样本密码，向后翻两张应看到 10.bmp 和 nested/5.png。

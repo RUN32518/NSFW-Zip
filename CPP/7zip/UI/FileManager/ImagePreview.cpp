@@ -15,7 +15,6 @@
 
 using namespace NWindows;
 using NDesk::Tr;
-HRESULT StartApplication(const UString &,const UString &,HWND,CProcess &);
 UString GetQuotedString(const UString &);
 
 namespace {
@@ -54,14 +53,34 @@ static bool IsFile(IInArchive *arc,UInt32 i)
   return true;
 }
 
-static UString ResolveViewer(const UString &name,bool custom)
+static UString ResolveHoneyview()
 {
-  if (custom) return NDesk::ViewerPath();
-  wchar_t path[2048];
-  DWORD len=2048;
-  if (AssocQueryStringW(ASSOCF_NOTRUNCATE,ASSOCSTR_EXECUTABLE,
-      name.Ptr((unsigned)name.ReverseFind_Dot()),L"open",path,&len)==S_OK) return UString(path);
-  return UString();
+  if (NDesk::Read(L"UseImageViewer")) {
+    const UString manual=NDesk::ViewerPath();
+    if (NDesk::IsHoneyview(manual)) return manual;
+  }
+  return NDesk::FindHoneyview();
+}
+
+// Honeyview prompts for its own password, including when the names are
+// encrypted. Only the archive and entry paths belong on the command line.
+static UString HoneyviewTarget(const UString &source, UString path)
+{
+  if (!HasExt(source,L" zip cbz rar cbr 7z lzh tar ") || path.IsEmpty() ||
+      path.Find(L'"')>=0 || path.Find(L'|')>=0 || path.Find(L':')>=0)
+    return UString();
+  path.Replace(L'/',L'\\');
+  if (path[0]==L'\\' || path.Back()==L'\\' || path.IsPrefixedBy(L"..\\") ||
+      wcsstr(path.Ptr(),L"\\..\\")) return UString();
+  return source+L"|"+path;
+}
+
+static bool LaunchHoneyview(HWND window,CProcess &process,const UString &exe,const UString &target)
+{
+  if (process.Create(exe,GetQuotedString(target),NULL)==0) return true;
+  ::MessageBoxW(window,Tr(L"无法启动 Honeyview。请在“工具 → 选项 → 预览”中检查路径。",
+      L"Could not start Honeyview. Check its path in Tools > Options > Preview."),L"NSFW-Zip",MB_ICONERROR);
+  return false;
 }
 
 // The destination is always generated locally. No path, link or stream name from
@@ -247,24 +266,25 @@ bool CImagePreview::Open(HWND window,IFolderFolder *folder,unsigned index,const 
   const int real=af->GetRealIndex(index);
   if (real<0) return false;
   const CArc &arc=af->_agentSpec->GetArc();
-  const bool custom=NDesk::Read(L"UseImageViewer")!=0;
-  const UString exe=ResolveViewer(name,custom);
-  const UString source=fs2us(link.FilePath);
-  UString path;
-  bool encrypted=false;
-  if (Archive_GetItemBoolProp(arc.Archive,(UInt32)real,kpidEncrypted,encrypted)!=S_OK) return false;
-  if (outer && !link.IsVirtual && !link.UsePassword && !source.IsEmpty() &&
-      !exe.IsEmpty() && !_wcsicmp(PathFindFileNameW(exe),L"Honeyview.exe") &&
-      HasExt(source,L" zip cbz rar cbr 7z lzh tar ") &&
-      !encrypted &&
-      arc.GetItem_Path((UInt32)real,path)==S_OK && !path.IsEmpty() &&
-      path.Find(L'"')<0 && path.Find(L'|')<0 && path.Find(L':')<0) {
-    path.Replace(L'/',L'\\');
-    const UString target=source+L"|"+path;
-    if (path[0]!=L'\\' && path.Back()!=L'\\' && !path.IsPrefixedBy(L"..\\") &&
-        !wcsstr(path.Ptr(),L"\\..\\") && process.Create(exe,GetQuotedString(target),NULL)==0)
-      return true;
+  const UString exe=ResolveHoneyview();
+  if (exe.IsEmpty()) {
+    ::MessageBoxW(window,Tr(L"找不到 Honeyview。请在“工具 → 选项 → 预览”中指定 Honeyview.exe。",
+        L"Honeyview was not found. Select Honeyview.exe in Tools > Options > Preview."),L"NSFW-Zip",MB_ICONWARNING);
+    return true;
   }
+  UString path;
+  if (outer && !link.IsVirtual && arc.GetItem_Path((UInt32)real,path)==S_OK) {
+    const UString target=HoneyviewTarget(fs2us(link.FilePath),path);
+    if (!target.IsEmpty()) {
+      LaunchHoneyview(window,process,exe,target);
+      return true;
+    }
+  }
+  if (::MessageBoxW(window,Tr(L"无法直接将此压缩包交给 Honeyview。要将包内图片提取到临时目录吗？加密图片会以明文暂存。",
+      L"Cannot open this archive directly in Honeyview. Extract images to a temporary folder? Decrypted images will be stored there."),
+      L"NSFW-Zip",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) return true;
+  bool encrypted=false;
+  if (Archive_GetItemBoolProp(arc.Archive,(UInt32)real,kpidEncrypted,encrypted)!=S_OK) return true;
   if (!directory.Create(FTEXT("NZi"))) {
     ::MessageBoxW(window,Tr(L"无法创建临时预览目录。",L"Cannot create a temporary image folder."),L"NSFW-Zip",MB_ICONERROR);
     return true;
@@ -285,13 +305,7 @@ bool CImagePreview::Open(HWND window,IFolderFolder *folder,unsigned index,const 
   if (prep.Result!=S_OK) return true;
   link.UsePassword=prep.havePassword;
   link.Password=prep.password;
-  if (custom && (exe.IsEmpty() || process.Create(exe,GetQuotedString(prep.first),NULL)!=0)) {
-    if (::MessageBoxW(window,Tr(L"无法启动指定的查看器。改用 Windows 默认程序？",
-        L"Cannot start this viewer. Use the Windows default instead?"),L"NSFW-Zip",MB_YESNO|MB_ICONQUESTION)!=IDYES)
-      return true;
-  }
-  if (!(HANDLE)process && StartApplication(fs2us(directory.GetPath()),prep.first,window,process)!=S_OK)
-    return true;
+  if (!LaunchHoneyview(window,process,exe,prep.first)) return true;
   selected=us2fs(prep.first);
   return true;
 }

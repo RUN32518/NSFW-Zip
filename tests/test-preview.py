@@ -129,10 +129,11 @@ def run(lab):
     print('PASS: preview, ordering, limits, escapes, empty, damaged, 7z, locked, settings, language, icon')
 
 
-def engine(lab, binary):
+def engine(lab, binary, viewer):
     work = lab / 'engine'
     work.mkdir()
     shutil.copy2(binary, work / 'preview-test.exe')
+    shutil.copy2(viewer, work / 'Honeyview.exe')
     shutil.copy2(lab / 'app/7z.dll', work)
     with zipfile.ZipFile(lab / '测试.zip') as z:
         entries = {entry: z.read(entry) for entry in z.namelist()}
@@ -141,8 +142,10 @@ def engine(lab, binary):
         file = work / name
         file.parent.mkdir(exist_ok=True)
         file.write_bytes(data)
-    for fmt, args in [('zip', []), ('7z', ['-ms=on']), ('7z', ['-pPreviewTest', '-ms=on'])]:
-        source = work / 'sample.7z'
+    for fmt, args in [('zip', []), ('zip', ['-pPreviewTest', '-mem=ZipCrypto']),
+                      ('zip', ['-pPreviewTest', '-mem=AES256']),
+                      ('7z', ['-ms=on']), ('7z', ['-pPreviewTest', '-ms=on'])]:
+        source = work / ('sample.' + fmt)
         subprocess.run([lab / 'app/7z.exe', 'a', '-t' + fmt, *args, source, *entries],
                        cwd=work, check=True, timeout=15, stdout=subprocess.DEVNULL)
         images = work / 'images'
@@ -153,7 +156,7 @@ def engine(lab, binary):
         expected = {f'{i:010d} - {Path(name).name}': entries[name] for i, name in enumerate(order, 1)}
         actual = {p.name: p.read_bytes() for p in images.iterdir()}
         assert actual == expected, list(actual)
-        print('PASS: image contents, order, selection, duplicate names and filtering', fmt, args)
+        print('PASS: direct preview without temp directory or password arguments, fallback contents and order', fmt, args)
         shutil.rmtree(images)
         source.unlink()
 
@@ -162,4 +165,4 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='menu-preview-', dir=ROOT / 'build') as tmp:
         run(Path(tmp))
         if len(sys.argv) > 1:
-            engine(Path(tmp), Path(sys.argv[1]))
+            engine(Path(tmp), Path(sys.argv[1]), Path(sys.argv[2]))

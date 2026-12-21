@@ -10,16 +10,18 @@ NSFW-Zip 1.1.0  |  Windows x64
 预览压缩包和连续看图
   在「工具 → 选项 → 右键菜单」中勾选或移动「压缩文件预览」。
   一级和二级菜单分别设置，默认仅在一级显示。
-  在「工具 → 选项 → 预览」中设置图像查看器，默认跟随 Windows
-  文件关联。也可以选择「使用其他程序」并指定 EXE。
+  双击包内图片直接调用 Honeyview，无需设置 Windows 默认应用。
+  程序会自动查找 Honeyview，也可在「工具 → 选项 → 预览」中
+  手动指定 Honeyview.exe 的位置。
   右键单个本地压缩包，显示文件总数、解压后大小和最多六项内容。
   仅有一个外层目录时，显示其中的文件路径。点任意一行打开压缩包。
   网络路径、脱机文件、文件名加密或读取超时时可能不显示预览。
 
-  双击包内图片，再用查看器的上一张和下一张浏览。Honeyview 可直接
-  读取部分未加密的压缩包。其他情况会将包内图片（包括子目录）临时
-  提取到同一目录，按文件名排序时可按编号浏览。支持的格式和翻页
-  行为取决于查看器。数量超过 5000 张或总量超过 512 MiB 时先询问。
+  Honeyview 可以直接读取常见的加密 ZIP 和 7z。密码由 Honeyview
+  询问。文件名加密时，NSFW-Zip 打开目录也需要密码。两个程序不会
+  共享密码。直读会传递压缩包路径及选中图片的包内路径。
+  嵌套包等无法直接交给 Honeyview 时，会询问是否临时提取包内图片。
+  选择「否」即取消。超过 5000 张或 512 MiB 时会再次询问。
   临时文件包含解密后的图片。请保留文件管理器窗口直至看图结束。
   正常关闭查看器后会清理临时目录。复用已有窗口时可能保留到文件
   管理器退出。预览时的编辑不会写回原包。
@@ -70,18 +72,20 @@ the NSFW-Zip context menu. Customize both levels in Tools > Options.
 
 In Tools > Options > Context Menu, enable or move Archive preview on
 either menu level. The top level is enabled by default.
-Choose your image viewer in Tools > Options > Preview.
+Archive images open in Honeyview, independent of Windows file associations.
+Tools > Options > Preview can locate Honeyview automatically or use a
+manually selected Honeyview.exe.
 Right-click a local archive to see file count, unpacked size and up to six
 entries. Click any row to open the archive. Network paths, offline files,
 encrypted headers and slow reads may have no preview.
 
-Double-click an image and use the viewer's previous and next commands.
-Windows file associations are used by default. You may choose another EXE.
-Honeyview can read some unencrypted archives directly. Otherwise, images
-from the archive and its subfolders are prepared in a temporary folder.
-Sort by name in the viewer for numbered order. The viewer determines which
-formats and navigation commands work. Above 5000 images or 512 MiB you
-will be asked to confirm. Temporary images are unencrypted. Keep the file
+Double-click an image to browse from that entry. Honeyview can read common
+encrypted ZIP and 7z archives and prompts for its own password. For encrypted
+headers you may have to enter it in both applications. Only the archive and
+member paths are passed to Honeyview. If the archive cannot be handed off
+directly, e.g. a nested archive, temporary extraction requires confirmation.
+Above 5000 images or 512 MiB there is a second confirmation.
+Temporary images are unencrypted. Keep the file
 manager open while browsing. Cleanup normally runs when the viewer closes
 or, for reused viewer windows, when the file manager exits. Edits to these
 temporary files are not written back to the archive.

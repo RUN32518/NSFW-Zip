@@ -23,6 +23,8 @@ bool DrawPassword(const DRAWITEMSTRUCT &item);
 }
 
 namespace NDesk {
+bool IsHoneyview(const UString &path);
+UString FindHoneyview();
 UString ViewerPath();
 bool SaveViewerPath(const UString &path);
 }

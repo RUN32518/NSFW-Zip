@@ -170,6 +170,45 @@ extern "C" __declspec(dllexport) UINT WINAPI NZCodePage(const char *const *names
 #pragma warning(pop)
 
 namespace NDesk {
+bool IsHoneyview(const UString &path)
+{
+  if (path.Len()<4 || path[1]!=L':' || path[2]!=L'\\') return false;
+  const wchar_t *leaf=wcsrchr(path.Ptr(),L'\\');
+  return !_wcsicmp(leaf+1,L"Honeyview.exe") &&
+      !(GetFileAttributesW(path)&FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// Use Honeyview's own installation record, independent of image associations.
+// Never search the archive directory or the process working directory.
+UString FindHoneyview()
+{
+  const HKEY roots[]={HKEY_LOCAL_MACHINE,HKEY_CURRENT_USER};
+  const REGSAM views[]={KEY_WOW64_64KEY,KEY_WOW64_32KEY};
+  for (HKEY root:roots)
+    for (REGSAM view:views)
+      for (unsigned i=0;i<2;i++) {
+        NWindows::NRegistry::CKey key;
+        UString path;
+        if (key.Open(root,i==0 ?
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Honeyview" :
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Honeyview.exe",
+            KEY_QUERY_VALUE|view) || key.QueryValue(i==0?L"DisplayIcon":L"",path)) continue;
+        path.Trim();
+        if (path.IsEmpty()) continue;
+        if (path[0]==L'"') {
+          const wchar_t *end=wcschr(path.Ptr(1),L'"');
+          if (!end) continue;
+          path=path.Mid(1,(unsigned)(end-path.Ptr())-1);
+        } else {
+          const int comma=path.ReverseFind(L',');
+          if (comma>0 && !wcscmp(path.Ptr((unsigned)comma),L",0"))
+            path=path.Left((unsigned)comma);
+        }
+        if (IsHoneyview(path)) return path;
+      }
+  return UString();
+}
+
 UString ViewerPath()
 {
   NWindows::NRegistry::CKey key;

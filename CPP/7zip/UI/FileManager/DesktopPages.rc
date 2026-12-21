@@ -26,8 +26,8 @@ CAPTION "Preview"
 BEGIN
   LTEXT "Configure Archive preview on the Context Menu tab.", IDT_MENU_PREVIEW, m, m, xc, 18
   GROUPBOX "Image viewer", IDT_VIEWER, m, m + 22, xc, 110
-  CONTROL "Windows default", IDC_VIEW_SYSTEM, MY_AUTORADIOBUTTON_GROUP | WS_TABSTOP, m + 10, m + 36, xc - 20, 10
-  CONTROL "Other program", IDC_VIEW_OTHER, MY_AUTORADIOBUTTON | WS_TABSTOP, m + 10, m + 52, xc - 20, 10
+  CONTROL "Find Honeyview automatically", IDC_VIEW_SYSTEM, MY_AUTORADIOBUTTON_GROUP | WS_TABSTOP, m + 10, m + 36, xc - 20, 10
+  CONTROL "Specify Honeyview.exe:", IDC_VIEW_OTHER, MY_AUTORADIOBUTTON | WS_TABSTOP, m + 10, m + 52, xc - 20, 10
   EDITTEXT IDE_VIEW_PATH, m + 21, m + 66, xc - 31 - m - bxsDots, 14, ES_AUTOHSCROLL | WS_GROUP
   PUSHBUTTON "...", IDB_VIEW_PATH, xs - m - 10 - bxsDots, m + 65, bxsDots, bys
   LTEXT "", IDT_VIEW_NOTE, m + 10, m + 87, xc - 20, 38
