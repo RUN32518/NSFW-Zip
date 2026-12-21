@@ -153,6 +153,12 @@ def suite():
         passwords.parent.mkdir(exist_ok=True)
         passwords.write_bytes(b"synthetic test marker")
         run_wizard(chinese,i!=1)
+        probe=subprocess.run([folder/'NSFW-Zip.exe','--detect-honeyview'],timeout=5)
+        assert probe.returncode in (0,1)
+        assert read(prefs,"HoneyviewDetected")==int(probe.returncode==0)
+        if i<2:
+            with winreg.CreateKey(userkey,db+"\\"+prefs) as key:
+                winreg.SetValueEx(key,"UseHoneyview",0,winreg.REG_DWORD,i)
         assert read(classes+".zip")=="NSFW-Zip.zip"
         assert read(classes+r'NSFW-Zip.zip\shell\open\command')=='"'+str(folder/'NSFW-Zip.exe')+'" "%1"'
         assert read(classes+'.7z') is None
@@ -212,6 +218,8 @@ def suite():
             assert (read(server)==str(folder/'NSFW-ZipShell.dll'))==(i!=1)
             assert read(classes+r"NSFW-Zip.zip","PreviousProgID")=="7-Zip.zip"
             assert read(prefs,"Preference")=="seed" and passwords.read_bytes()==b"synthetic test marker"
+            assert read(prefs,"UseHoneyview")==i
+            assert read(prefs,"HoneyviewDetected")==int(probe.returncode==0)
             print("PASS interactive upgrade with shell",i!=1,flush=True)
         if i==0:
             # Keep the DLL open without delete sharing. An unattended run must

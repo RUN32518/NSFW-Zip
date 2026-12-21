@@ -10,13 +10,24 @@ NSFW-Zip 1.1.0  |  Windows x64
 预览压缩包和连续看图
   在「工具 → 选项 → 右键菜单」中勾选或移动「压缩文件预览」。
   一级和二级菜单分别设置，默认仅在一级显示。
-  双击包内图片直接调用 Honeyview，无需设置 Windows 默认应用。
-  程序会自动查找 Honeyview，也可在「工具 → 选项 → 预览」中
-  手动指定 Honeyview.exe 的位置。
-  右键单个本地压缩包，显示文件总数、解压后大小和最多六项内容。
-  仅有一个外层目录时，显示其中的文件路径。点任意一行打开压缩包。
+  右键单个本地压缩包可查看文件总数、解压后大小和目录树。
+  在「工具 → 选项 → 预览」中设置数量限制（1 到 30，默认 6）。
+  每个文件或文件夹占一项，标题不计入。点击任意一行打开压缩包。
+  关闭树形结构后显示顶层项目。仅有一个外层目录时显示文件路径。
   网络路径、脱机文件、文件名加密或读取超时时可能不显示预览。
 
+  右下角按钮可切换「查看详情」和「查看大图标」，快捷键分别为
+  Ctrl+Shift+4 和 Ctrl+Shift+1。大图标模式按需在内存中生成缩略图。
+  加密时，双击图片并在 NSFW-Zip 输入正确密码，或点击「解锁缩略图」。
+  当前压缩包中使用相同密码的图片会自动显示。仅在 Honeyview 中
+  输入的密码不会传回。关闭压缩包后不保留缩略图缓存。
+  缩略图使用系统图像解码器。损坏、解码器不支持、超过 32 MiB 或
+  超过 6400 万像素的图片显示类型图标。纯内存嵌套包不生成缩略图。
+
+  安装或升级时检测 Honeyview，检测到后默认使用它连续浏览图片。
+  未检测到或首次使用便携版时，默认沿用 7-Zip 的方式，临时提取所选
+  文件并交给关联程序。在「工具 → 选项 → 预览」中可切换查看器或
+  指定 Honeyview.exe 的位置。升级时保留手动选择和自定义路径。
   Honeyview 可以直接读取常见的加密 ZIP 和 7z。密码由 Honeyview
   询问。文件名加密时，NSFW-Zip 打开目录也需要密码。两个程序不会
   共享密码。直读会传递压缩包路径及选中图片的包内路径。
@@ -72,14 +83,26 @@ the NSFW-Zip context menu. Customize both levels in Tools > Options.
 
 In Tools > Options > Context Menu, enable or move Archive preview on
 either menu level. The top level is enabled by default.
-Archive images open in Honeyview, independent of Windows file associations.
-Tools > Options > Preview can locate Honeyview automatically or use a
-manually selected Honeyview.exe.
-Right-click a local archive to see file count, unpacked size and up to six
+Setup detects Honeyview on installation and upgrade and uses it by default
+when available. Otherwise, and on first use of the portable edition, 7-Zip
+temporarily extracts the selected image and opens it with the associated
+application. Tools > Options > Preview lets you choose the viewer or specify
+Honeyview.exe. Upgrades preserve manual selections and custom paths.
+The same tab controls the tree and item limit for the context menu.
+Right-click a local archive to see the file count, unpacked size and up to
+six entries by default. Set a limit of 1 to 30, counting folders as separate
 entries. Click any row to open the archive. Network paths, offline files,
 encrypted headers and slow reads may have no preview.
 
-Double-click an image to browse from that entry. Honeyview can read common
+Use the bottom-right Details (Ctrl+Shift+4) and Large icons (Ctrl+Shift+1)
+buttons to switch views. Thumbnails are decoded on demand in memory.
+Verify a password in NSFW-Zip when opening an image, or select Unlock
+thumbnails. Honeyview does not share passwords with NSFW-Zip. Unsupported
+images, entries over 32 MiB or 64 megapixels, and archives nested only in
+memory keep the file type icon.
+
+With Honeyview selected, double-click an image to browse from that entry.
+Honeyview can read common
 encrypted ZIP and 7z archives and prompts for its own password. For encrypted
 headers you may have to enter it in both applications. Only the archive and
 member paths are passed to Honeyview. If the archive cannot be handed off

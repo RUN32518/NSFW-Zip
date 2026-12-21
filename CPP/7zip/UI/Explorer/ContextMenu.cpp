@@ -638,7 +638,7 @@ static bool ReadArchivePreview(const UString &path,NPreview::Request &info)
   GUID id;
   wchar_t name[48];
   if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id,name,48)) return false;
-  UString mapping=L"Local\\NSFWZipPreview-";
+  UString mapping=L"Local\\NSFWZipPreview2-";
   mapping+=name;
   UString exe=Get7zFmPath();
   UString cmd=L"\"";

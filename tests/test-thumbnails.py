@@ -1,0 +1,211 @@
+"""Exercise native thumbnail rendering on a disposable portable profile."""
+import runpy
+import zlib
+import os
+from pathlib import Path
+os.environ["NSFW_TEST_PORTABLE"] = "1"
+globals().update({k:v for k,v in runpy.run_path(str(Path(__file__).with_name("test-extraction.py"))).items() if not k.startswith("__")})
+from ctypes import wintypes as wt
+
+user.SetProcessDPIAware()
+gdi = c.windll.gdi32
+secret = 'PreviewFixture57'
+colors = [bytes((25, 41, 212)), bytes((229, 141, 32)), bytes((24, 187, 67))]
+for i, color in enumerate(colors):
+    w,h = [(80,80), (120,60), (60,120)][i]
+    size = w*h*3
+    (OUT/f'{i}.bmp').write_bytes(struct.pack('<2sIHHIIiiHHIIiiII', b'BM',54+size,0,0,54,40,w,h,1,24,0,size,0,0,0,0) + color*(w*h))
+(OUT/'broken.bmp').write_bytes(b"bad image")
+with profile_key() as key:
+    winreg.SetValueEx(key, 'Lang', 0, winreg.REG_SZ, 'zh-cn')
+
+def wait(fn):
+    for _ in range(80):
+        result = fn()
+        if result:
+            return result
+        time.sleep(.06)
+    raise AssertionError((fn, proc.poll(), [label(w) for w in windows(proc.pid)]))
+
+def ctl(hwnd, ident):
+    matches = []
+    @enum
+    def child(w,_):
+        name = c.create_unicode_buffer(100)
+        user.GetClassNameW(w, name, 100)
+        if (user.GetDlgCtrlID(w) == ident or name.value == ident) and user.IsWindowVisible(w):
+            matches.append(w)
+        return 1
+    user.EnumChildWindows(hwnd, child, 0)
+    return matches[0] if matches else None
+
+def capture(w, file=None):
+    rect = wt.RECT()
+    user.GetClientRect(w,c.byref(rect))
+    width,height = rect.right,rect.bottom
+    assert width>0 and height>0, (width,height)
+    dc = user.GetDC(w)
+    mem = gdi.CreateCompatibleDC(dc)
+    bmp = gdi.CreateCompatibleBitmap(dc,width,height)
+    old = gdi.SelectObject(mem,bmp)
+    try:
+        assert user.PrintWindow(w,mem,3)
+        size=width*height*4
+        buf=c.create_string_buffer(size)
+        info=struct.pack('<IiiHHIIiiII',40,width,height,1,32,0,size,0,0,0,0)
+        assert gdi.GetDIBits(mem,bmp,0,height,buf,info,0)
+        if file:
+            (OUT/file).write_bytes(struct.pack('<2sIHHI',b'BM',54+size,0,0,54)+info+buf.raw)
+        return [buf.raw.count(color) for color in colors]
+    finally:
+        gdi.SelectObject(mem,old)
+        gdi.DeleteObject(bmp)
+        gdi.DeleteDC(mem)
+        user.ReleaseDC(w,dc)
+
+def prompt(action, password):
+    action()
+    dialog=wait(lambda: next((w for w in windows(proc.pid) if get(w,6311)), None))
+    if password is not None:
+        send(get(dialog,120),12,0,c.c_wchar_p(password))
+    user.PostMessageW(dialog,273,2 if password is None else 1,0)
+    wait(lambda:not user.IsWindow(dialog))
+    time.sleep(.22)
+
+def exercise(name, args):
+    global proc
+    path=OUT/name
+    if name=='pages.zip':
+        def chunk(kind, data):
+            return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data))
+        def png(color):
+            return (b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',48,48,8,2,0,0,0))+
+                    chunk(b'IDAT',zlib.compress((b'\0'+color[::-1]*48)*48))+chunk(b'IEND',b''))
+        with zipfile.ZipFile(path,'w',zipfile.ZIP_DEFLATED) as z:
+            for i in range(650):
+                z.writestr(f'{i:04d}.png',png(colors[i%3]))
+    else:
+        subprocess.run([APP/'7z.exe','a',*args,path,'0.bmp','1.bmp','2.bmp','broken.bmp'],cwd=OUT,check=True,stdout=subprocess.DEVNULL)
+    proc=subprocess.Popen([APP/'NSFW-Zip.exe',path],cwd=OUT)
+    main=None
+    try:
+        if '-mhe=on' in args:
+            prompt(lambda:None, secret)
+        main=wait(lambda: next((w for w in windows(proc.pid) if str(path) in label(w)),None))
+        time.sleep(.25)
+        large=wait(lambda:ctl(main,6383))
+        details=ctl(main,6382)
+        panel=user.GetParent(large)
+        view=ctl(panel,'SysListView32')
+        assert view and details
+        assert label(large)=='查看大图标 (Ctrl+Shift+1)' and label(details)=='查看详情 (Ctrl+Shift+4)'
+        def change(button, mode):
+            send(button,245,0,None)
+            wait(lambda:user.GetWindowLongW(view,-16)&3==mode)
+            time.sleep(.16)
+        change(details,1)
+        original=send(view,0x1002,0,None)
+        change(large,0)
+        assert send(view,0x1002,0,None)!=original
+        if name=='plain.zip':
+            def preview_options():
+                user.PostMessageW(main,273,900,0)
+                sheet=wait(lambda:next((w for w in windows(proc.pid) if w!=main and 'NSFW-Zip' in label(w)),None))
+                time.sleep(.25)
+                assert send(sheet,0x400+101,8,None)
+                wait(lambda:ctl(sheet,6379))
+                return sheet
+            sheet=preview_options()
+            assert send(ctl(sheet,6373),240,0,None) and not user.IsWindowEnabled(ctl(sheet,6375))
+            user.PostMessageW(sheet,273,2,0)
+            wait(lambda:not user.IsWindow(sheet))
+            result=subprocess.run([APP/'NSFW-Zip.exe','--detect-honeyview'],timeout=5)
+            assert result.returncode in (0,1)
+            detected=int(result.returncode==0)
+            with profile_key() as key:
+                winreg.SetValueEx(key,'HoneyviewDetected',0,winreg.REG_DWORD,detected)
+            sheet=preview_options()
+            limit=ctl(sheet,6379)
+            tree=ctl(sheet,6380)
+            native=ctl(sheet,6373)
+            honey=ctl(sheet,6374)
+            assert label(limit)=='6' and send(tree,240,0,None)
+            assert send(honey,240,0,None)==detected and send(native,240,0,None)==1-detected
+            assert bool(user.IsWindowEnabled(ctl(sheet,6375)))==bool(detected)
+            print('PASS installer viewer detection',detected,flush=True)
+            send(honey,245,0,None)
+            assert user.IsWindowEnabled(ctl(sheet,6375))
+            send(native,245,0,None)
+            send(limit,12,0,c.c_wchar_p('12'))
+            send(tree,245,0,None)
+            if os.environ.get('NSFW_THUMB_CAPTURE'):
+                time.sleep(.35)
+                capture(user.GetParent(limit),'options.bmp')
+            user.PostMessageW(sheet,273,1,0)
+            wait(lambda:not user.IsWindow(sheet))
+            with profile_key() as key:
+                for opt,value in [('MenuPreviewLimit',12),('MenuPreviewTree',0),('UseHoneyview',0)]:
+                    assert winreg.QueryValueEx(key,opt)[0]==value
+            sheet=preview_options()
+            assert send(ctl(sheet,6373),240,0,None) and not send(ctl(sheet,6374),240,0,None)
+            user.PostMessageW(sheet,273,2,0)
+            wait(lambda:not user.IsWindow(sheet))
+            print('PASS default viewer, preview options and persistence',flush=True)
+        if args and '-mhe=on' not in args:
+            unlock=wait(lambda:ctl(main,6384))
+            assert max(capture(view))<100
+            def click():
+                user.PostMessageW(unlock,245,0,0)
+            prompt(click,None)
+            assert max(capture(view))<100 and ctl(main,6384)
+            if name=='secure.zip':
+                prompt(click,secret+'wrong')
+                error=wait(lambda:next((w for w in windows(proc.pid) if w!=main and user.IsWindowEnabled(w)),None))
+                print('bad password dialog',label(error),flush=True)
+                user.PostMessageW(error,16,0,0)
+                wait(lambda:user.IsWindowEnabled(main))
+                assert max(capture(view))<100 and ctl(main,6384)
+            if name=='double-click.zip':
+                def activate():
+                    pos=36*65536+50
+                    for msg in (513,514,515,514):
+                        user.PostMessageW(view,msg,1 if msg in (513,515) else 0,pos)
+                prompt(activate,secret)
+                # Remove selection tint before comparing image pixels.
+                for msg in (513,514):
+                    user.PostMessageW(view,msg,int(msg==513),320*65536+12)
+            else:
+                prompt(click,secret)
+        time.sleep(.5)
+        if os.environ.get('NSFW_THUMB_CAPTURE'):
+            capture(panel,name+'-panel.bmp')
+        wait(lambda:min(capture(view))>400)
+        assert not ctl(main,6384)
+        if name=='pages.zip':
+            for key in (35,36):
+                user.PostMessageW(view,256,key,0)
+                user.PostMessageW(view,257,key,0)
+                time.sleep(.25)
+                wait(lambda:min(capture(view))>400)
+        change(details,1)
+        assert send(view,0x1002,0,None)==original
+        change(large,0)
+        wait(lambda:min(capture(view))>400)
+        print('PASS',name,'all three image pixels and repeat toggle',flush=True)
+    finally:
+        if main and user.IsWindowEnabled(main): user.PostMessageW(main,16,0,0)
+        try: proc.wait(3)
+        except subprocess.TimeoutExpired: proc.kill();proc.wait()
+        print('exit',proc.returncode)
+    assert proc.returncode==0
+
+if len(sys.argv)>1:
+    # Disposable build replaces only the external application handoff.
+    shutil.copy2(sys.argv[1],APP/'NSFW-Zip.exe')
+    exercise('double-click.zip',['-p'+secret,'-mem=AES256'])
+    sys.exit(0)
+
+for case, args in [('plain.zip',[]),('pages.zip',[]),('secure.zip',['-p'+secret,'-mem=AES256']),
+                   ('classic.zip',['-p'+secret,'-mem=ZipCrypto']),('solid.7z',['-p'+secret,'-ms=on']),
+                   ('headers.7z',['-p'+secret,'-mhe=on'])]:
+    exercise(case,args)

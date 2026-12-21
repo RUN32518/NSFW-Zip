@@ -998,6 +998,7 @@ void CPanel::OpenParentFolder()
 
 void CPanel::CloseOneLevel()
 {
+  StopThumbnails();
   ReleaseFolder();
   _library.Free();
   {

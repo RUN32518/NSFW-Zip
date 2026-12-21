@@ -24,11 +24,14 @@ END
 IDD_PREVIEW_OPTIONS MY_PAGE
 CAPTION "Preview"
 BEGIN
-  LTEXT "Configure Archive preview on the Context Menu tab.", IDT_MENU_PREVIEW, m, m, xc, 18
-  GROUPBOX "Image viewer", IDT_VIEWER, m, m + 22, xc, 110
-  CONTROL "Find Honeyview automatically", IDC_VIEW_SYSTEM, MY_AUTORADIOBUTTON_GROUP | WS_TABSTOP, m + 10, m + 36, xc - 20, 10
-  CONTROL "Specify Honeyview.exe:", IDC_VIEW_OTHER, MY_AUTORADIOBUTTON | WS_TABSTOP, m + 10, m + 52, xc - 20, 10
-  EDITTEXT IDE_VIEW_PATH, m + 21, m + 66, xc - 31 - m - bxsDots, 14, ES_AUTOHSCROLL | WS_GROUP
-  PUSHBUTTON "...", IDB_VIEW_PATH, xs - m - 10 - bxsDots, m + 65, bxsDots, bys
-  LTEXT "", IDT_VIEW_NOTE, m + 10, m + 87, xc - 20, 38
+  GROUPBOX "Archive preview", IDT_MENU_PREVIEW, m, m, xc, 56
+  LTEXT "Preview item limit (1-30):", IDT_ROW_LIMIT, m + 10, m + 16, 116, 10
+  EDITTEXT IDE_ROW_LIMIT, m + 128, m + 13, 40, 14, ES_NUMBER | WS_TABSTOP
+  MY_CONTROL_CHECKBOX ("Show archive as a tree", IDC_TREE_PREVIEW, m + 10, m + 33, xc - 20)
+  GROUPBOX "Image viewer", IDT_VIEWER, m, m + 64, xc, 99
+  CONTROL "Associated application (7-Zip default)", IDC_VIEW_SYSTEM, MY_AUTORADIOBUTTON_GROUP | WS_TABSTOP, m + 10, m + 78, xc - 20, 10
+  CONTROL "Honeyview (separate installation)", IDC_VIEW_OTHER, MY_AUTORADIOBUTTON | WS_TABSTOP, m + 10, m + 94, xc - 20, 10
+  EDITTEXT IDE_VIEW_PATH, m + 21, m + 108, xc - 31 - m - bxsDots, 14, ES_AUTOHSCROLL | WS_GROUP
+  PUSHBUTTON "...", IDB_VIEW_PATH, xs - m - 10 - bxsDots, m + 107, bxsDots, bys
+  LTEXT "", IDT_VIEW_NOTE, m + 10, m + 129, xc - 20, 30
 END

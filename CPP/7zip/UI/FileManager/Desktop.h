@@ -12,6 +12,7 @@ bool ZipPath(const UString &path);
 UInt32 ChooseCP(HWND owner, UInt32 current);
 extern UInt32 fileCP, passwordCP, detected;
 extern bool menuPreview;
+void SetThumbnailCodePages(UINT names,UINT passwords);
 extern bool batch, reuse, skip, retry, allowSkip, zip;
 extern UString archive;
 extern UString retryMessage;
@@ -25,6 +26,7 @@ bool DrawPassword(const DRAWITEMSTRUCT &item);
 namespace NDesk {
 bool IsHoneyview(const UString &path);
 UString FindHoneyview();
+bool UseHoneyview();
 UString ViewerPath();
 bool SaveViewerPath(const UString &path);
 }

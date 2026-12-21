@@ -3,6 +3,8 @@
 #include "../../../Windows/FileDir.h"
 #include "Panel.h"
 
+bool IsPreviewImage(const wchar_t *name);
+
 struct CImagePreview
 {
   NWindows::NFile::NDir::CTempDir directory;

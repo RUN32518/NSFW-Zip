@@ -50,17 +50,26 @@ def execute(args,ok=True,actions=None):
         seen=[]
         p=subprocess.Popen([g,*args],cwd=OUT)
         end=time.monotonic()+10
+        closing={}
         try:
             while p.poll() is None:
-                assert time.monotonic()<end,(args,seen)
+                assert time.monotonic()<end,(args,seen,[(label(w),user.IsWindowEnabled(w)) for w in windows(p.pid)])
                 time.sleep(.035)
-                for w in windows(p.pid):
-                    if not user.IsWindowEnabled(w):continue
-                    if get(w,65535) and get(w,20):
+                # The progress button changes to Close just before its modal
+                # result opens. Let the modal take ownership before closing.
+                active=[w for w in windows(p.pid) if user.IsWindowEnabled(w)]
+                reports=[w for w in active if get(w,65535) and get(w,20)]
+                if reports:
+                    for w in reports:
                         seen.append(label(get(w,65535)))
                         user.PostMessageW(w,16,0,0)
-                    elif get(w,2) and ('关闭' in label(get(w,2)) or 'Close' in label(get(w,2))):
-                        user.PostMessageW(w,16,0,0)
+                    continue
+                for w in active:
+                    button=get(w,2)
+                    if button and ('关闭' in label(button) or 'Close' in label(button)):
+                        now=time.monotonic()
+                        if now-closing.setdefault(w,now)>.2 and user.IsWindowEnabled(w):
+                            user.PostMessageW(w,16,0,0)
         finally:
             if p.poll() is None:p.kill();p.wait()
         status=p.returncode

@@ -825,9 +825,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE /* hPrevInstance */,
     #else
     LPSTR
     #endif
-    /* lpCmdLine */, int nCmdShow)
+    lpCmdLine, int nCmdShow)
 {
   g_hInstance = hInstance;
+#ifndef UNDER_CE
+  // Setup only needs a yes/no result. Do not load profiles, codecs or the UI.
+  if (lpCmdLine && !lstrcmpA(lpCmdLine,"--detect-honeyview")) {
+    try { return NDesk::FindHoneyview().IsEmpty()?1:0; }
+    catch (...) { return 1; }
+  }
+#endif
 #ifdef NSFWZIP_PORTABLE
   NPortable::Store portable;
   if (!NPortable::Ready(portable)) return 2;

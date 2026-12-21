@@ -15,6 +15,13 @@ foreach ($folder in 'C','CPP','Asm') {
 }
 Push-Location "$work\CPP\7zip\UI\FileManager"
 try {
+    # Keep the real 7-Zip open/password path, stopping just before the OS
+    # file association would launch a user's personal viewer.
+    $openFile = (Resolve-Path PanelItemOpen.cpp).Path
+    $openSrc = [IO.File]::ReadAllText($openFile)
+    $launch = '  CTmpProcessInfoRelease tmpProcessInfoRelease(*tpi);'
+    if (!$openSrc.Contains($launch)) { throw 'Preview test handoff changed' }
+    [IO.File]::WriteAllText($openFile,$openSrc.Replace($launch, '  if (!editMode) return;' + [Environment]::NewLine + $launch))
     $file = (Resolve-Path FM.cpp).Path
     $src = [IO.File]::ReadAllText($file)
     $entry = 'status = NPreview::ReadMenu(tailString);'
@@ -33,4 +40,8 @@ try {
     if ($LASTEXITCODE) { throw 'Viewer probe compilation failed' }
     python -X utf8 tests/test-preview.py $engine "$work\viewer.exe"
     if ($LASTEXITCODE) { throw 'Preview tests failed' }
+    python -X utf8 tests/test-thumbnails.py
+    if ($LASTEXITCODE) { throw 'Thumbnail tests failed' }
+    python -X utf8 tests/test-thumbnails.py $engine
+    if ($LASTEXITCODE) { throw 'Image double-click test failed' }
 } finally { Pop-Location }

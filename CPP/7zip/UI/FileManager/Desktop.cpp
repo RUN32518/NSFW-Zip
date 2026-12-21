@@ -136,9 +136,23 @@ UInt32 ChooseCP(HWND owner,UInt32 current) {
   return cmd==8?ShowPreview(owner,current):(cmd?codes[cmd-1].cp:UINT_MAX);
 }
 
+// A background archive must never run the interactive detection dialog
+// or change the active panel's encoding samples.
+static thread_local bool thumbnailReader=false;
+static thread_local UINT thumbnailNames,thumbnailPasswords;
+void SetThumbnailCodePages(UINT names,UINT passwords) {
+  thumbnailReader=true;
+  thumbnailNames=names;
+  thumbnailPasswords=passwords;
+}
+
 // Private optional callback queried only by the bundled ZIP handler. Unicode
 // paths stay with 7-Zip. No password or archive bytes enter a command line.
 extern "C" __declspec(dllexport) UINT WINAPI NZCodePage(const char *const *names,unsigned count) {
+  if (thumbnailReader) {
+    const UINT cp=names?thumbnailNames:thumbnailPasswords;
+    return cp==1?GetACP():cp;
+  }
   if (!names) return passwordCP==1?GetACP():passwordCP;
   samples.clear();
   size_t bytes=0;
@@ -186,13 +200,13 @@ UString FindHoneyview()
   const REGSAM views[]={KEY_WOW64_64KEY,KEY_WOW64_32KEY};
   for (HKEY root:roots)
     for (REGSAM view:views)
-      for (unsigned i=0;i<2;i++) {
+      for (unsigned i=0;i<3;i++) {
         NWindows::NRegistry::CKey key;
         UString path;
-        if (key.Open(root,i==0 ?
+        if (key.Open(root,i!=1 ?
             L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Honeyview" :
             L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Honeyview.exe",
-            KEY_QUERY_VALUE|view) || key.QueryValue(i==0?L"DisplayIcon":L"",path)) continue;
+            KEY_QUERY_VALUE|view) || key.QueryValue(i==0?L"DisplayIcon":i==1?L"":L"InstallLocation",path)) continue;
         path.Trim();
         if (path.IsEmpty()) continue;
         if (path[0]==L'"') {
@@ -204,9 +218,22 @@ UString FindHoneyview()
           if (comma>0 && !wcscmp(path.Ptr((unsigned)comma),L",0"))
             path=path.Left((unsigned)comma);
         }
+        if (i==2 && !path.IsEmpty()) {
+          if (path.Back()!=L'\\') path.Add_PathSepar();
+          path+=L"Honeyview.exe";
+        }
         if (IsHoneyview(path)) return path;
       }
   return UString();
+}
+
+bool UseHoneyview()
+{
+  // A saved user choice wins over the last installation probe. If a detected
+  // installation disappears, automatically resume the 7-Zip open path.
+  const UInt32 choice=Read(L"UseHoneyview",2);
+  if (choice!=2) return choice!=0;
+  return Read(L"HoneyviewDetected")!=0 && !FindHoneyview().IsEmpty();
 }
 
 UString ViewerPath()

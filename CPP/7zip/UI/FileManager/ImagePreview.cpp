@@ -40,10 +40,12 @@ static bool HasExt(const wchar_t *name, const wchar_t *list)
   key+=L" ";
   return wcsstr(list,key.c_str())!=NULL;
 }
-static bool IsImage(const wchar_t *name)
+}
+bool IsPreviewImage(const wchar_t *name)
 {
   return HasExt(name,L" jpg jpeg jpe jfif png apng gif bmp dib webp tif tiff ico avif heic heif jxl jp2 j2k jxr tga psd dds pcx dng cr2 cr3 nef arw raf orf rw2 pef ");
 }
+namespace {
 static bool IsFile(IInArchive *arc,UInt32 i)
 {
   bool value=false;
@@ -55,10 +57,8 @@ static bool IsFile(IInArchive *arc,UInt32 i)
 
 static UString ResolveHoneyview()
 {
-  if (NDesk::Read(L"UseImageViewer")) {
-    const UString manual=NDesk::ViewerPath();
-    if (NDesk::IsHoneyview(manual)) return manual;
-  }
+  const UString manual=NDesk::ViewerPath();
+  if (NDesk::IsHoneyview(manual)) return manual;
   return NDesk::FindHoneyview();
 }
 
@@ -195,7 +195,7 @@ public:
       if ((i&255)==0) {RINOK(Sync.CheckStop())}
       UString path;
       RINOK(arc->GetItem_Path(i,path))
-      if (!IsImage(path) || !IsFile(arc->Archive,i)) continue;
+      if (!IsPreviewImage(path) || !IsFile(arc->Archive,i)) continue;
       // Do not unlock unrelated encrypted entries to preview a public image.
       bool locked=false;
       RINOK(Archive_GetItemBoolProp(arc->Archive,i,kpidEncrypted,locked))
@@ -258,7 +258,7 @@ public:
 bool CImagePreview::Open(HWND window,IFolderFolder *folder,unsigned index,const UString &name,
     CFolderLink &link,bool outer,CProcess &process)
 {
-  if (!IsImage(name)) return false;
+  if (!IsPreviewImage(name)) return false;
   CMyComPtr<IArchiveFolderInternal> internal;
   CAgentFolder *af=NULL;
   if (folder->QueryInterface(IID_IArchiveFolderInternal,(void **)&internal)!=S_OK ||

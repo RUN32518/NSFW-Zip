@@ -1531,13 +1531,15 @@ void CPanel::OpenItemInArchive(unsigned index, bool tryInternal, bool tryExterna
     return;
   }
 
-  if (tryExternal && !editMode && !_parentFolders.IsEmpty() && !IsItem_AltStream(index))
+  if (tryExternal && !editMode && !_parentFolders.IsEmpty() && !IsItem_AltStream(index) && IsPreviewImage(name) && NDesk::UseHoneyview())
   {
     CMyUniquePtr<CTmpProcessInfo> session(new CTmpProcessInfo());
     CProcess viewer;
+    const bool unlocked=_parentFolders.Back().UsePassword;
     if (session->Preview.Open(GetParent(), _folder, index, name, _parentFolders.Back(),
         _parentFolders.Size()==1, viewer))
     {
+      if (!unlocked && _parentFolders.Back().UsePassword) { StopThumbnails(); StartThumbnails(); }
       if (session->Preview.selected.IsEmpty()) return;
       session->FilePath=session->Preview.selected;
       session->FileInfo.Find(session->FilePath);
@@ -1702,13 +1704,6 @@ void CPanel::OpenItemInArchive(unsigned index, bool tryInternal, bool tryExterna
 
   const HRESULT result = CopyTo(options, indices, &messages, usePassword, password);
 
-  if (!_parentFolders.IsEmpty())
-  {
-    CFolderLink &fl = _parentFolders.Back();
-    fl.UsePassword = usePassword;
-    fl.Password = password;
-  }
-
   if (!messages.IsEmpty())
     return;
   if (result != S_OK)
@@ -1716,6 +1711,17 @@ void CPanel::OpenItemInArchive(unsigned index, bool tryInternal, bool tryExterna
     if (result != E_ABORT)
       MessageBox_Error_HRESULT(result);
     return;
+  }
+
+  if (!_parentFolders.IsEmpty() && usePassword)
+  {
+    CFolderLink &fl = _parentFolders.Back();
+    if (!fl.UsePassword || fl.Password!=password) {
+      fl.UsePassword=true;
+      fl.Password=password;
+      StopThumbnails();
+      StartThumbnails();
+    }
   }
 
   if (virtFileSystemSpec && !virtFileSystemSpec->WasStreamFlushedToFS())

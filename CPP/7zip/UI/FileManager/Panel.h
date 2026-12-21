@@ -214,6 +214,7 @@ enum MyMessages
 UString GetFolderPath(IFolderFolder *folder);
 
 class CPanel;
+struct CThumbnailState;
 
 class CMyListView Z7_final: public NWindows::NControl::CListView2
 {
@@ -271,6 +272,7 @@ struct CCopyToOptions
   bool streamMode;
   bool moveMode;
   bool testMode;
+  bool thumbnailUnlock=false;
   bool includeAltStreams;
   bool replaceAltStreamChars;
   bool showErrorMessages;
@@ -363,6 +365,17 @@ private:
   UINT _baseID;
   unsigned _comboBoxID;
   UINT _statusBarID;
+  HWND _views[2]={}, _tip=NULL, _unlock=NULL;
+  HICON _viewIcons[2]={};
+  CThumbnailState *_thumbs=NULL;
+  void CreateViewButtons();
+  void LayoutViewButtons(int width,int top,int height);
+  bool DrawViewButton(const DRAWITEMSTRUCT &item);
+  void StartThumbnails();
+  void StopThumbnails();
+  void UpdateThumbnails();
+  int ThumbnailIcon(unsigned index);
+  void UnlockThumbnails();
 
 public:
   DWORD _exStyle;

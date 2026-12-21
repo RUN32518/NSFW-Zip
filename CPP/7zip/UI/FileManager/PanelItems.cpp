@@ -466,6 +466,7 @@ extern UInt32 g_NumMessages;
 
 HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
 {
+  StopThumbnails();
   m_DropHighlighted_SelectionIndex = -1;
   m_DropHighlighted_SubFolderName.Empty();
 
@@ -933,6 +934,7 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
   _listView.UpdateWindow();
   */
   Refresh_StatusBar();
+  StartThumbnails();
   /*
   char s[256];
   sprintf(s,

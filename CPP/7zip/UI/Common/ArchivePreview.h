@@ -2,7 +2,8 @@
 #pragma once
 
 namespace NPreview {
-const unsigned MaxRows = 6;
+const unsigned MaxRows = 30;
+const unsigned DefaultRows = 6;
 struct Request {
   wchar_t path[4096];
   unsigned files, folders, more;

@@ -53,6 +53,7 @@ extern HINSTANCE g_hInstance;
 
 void CPanel::ReleasePanel()
 {
+  StopThumbnails();
   Disable_Processing_Timer_Notify_StatusBar();
   // It's for unloading COM dll's: don't change it.
   CloseOpenFolders();
@@ -144,7 +145,11 @@ LRESULT CPanel::OnMessage(UINT message, WPARAM wParam, LPARAM lParam)
       LoadFullPathAndShow();
       return 0;
     #endif
+    case WM_DRAWITEM:
+      if (lParam && DrawViewButton(*(const DRAWITEMSTRUCT *)lParam)) return TRUE;
+      break;
     case WM_TIMER:
+      if (wParam==6381) { UpdateThumbnails(); return 0; }
       OnTimer();
       return 0;
     case WM_CONTEXTMENU:
@@ -582,6 +587,7 @@ bool CPanel::OnCreate(CREATESTRUCT * /* createStruct */)
 
   const int sizes[] = {220, 320, 420, -1};
   _statusBar.SetParts(4, sizes);
+  CreateViewButtons();
   // _statusBar2.SetParts(5, sizes);
 
   /*
@@ -600,6 +606,9 @@ bool CPanel::OnCreate(CREATESTRUCT * /* createStruct */)
 
 void CPanel::OnDestroy()
 {
+  StopThumbnails();
+  if (_tip) ::DestroyWindow(_tip);
+  for (HICON icon : _viewIcons) if (icon) ::DestroyIcon(icon);
   SaveListViewInfo();
   CWindow2::OnDestroy();
 }
@@ -637,7 +646,7 @@ void CPanel::ChangeWindowSize(int xSize, int ySize)
         MyMax(xSize - kStartXPos - 10, kStartXPos), 0);
   }
   _listView.Move(0, kHeaderSize, xSize, yListViewSize);
-  _statusBar.Move(0, kHeaderSize + yListViewSize, xSize, kStatusBarSize);
+  LayoutViewButtons(xSize,kHeaderSize+yListViewSize,kStatusBarSize);
   // _statusBar2.MoveWindow(0, kHeaderSize + yListViewSize + kStatusBarSize, xSize, kStatusBar2Size);
   // _statusBar.MoveWindow(0, 100, xSize, kStatusBarSize);
   // _statusBar2.MoveWindow(0, 200, xSize, kStatusBar2Size);
@@ -728,6 +737,14 @@ bool CPanel::OnNotify(UINT /* controlID */, LPNMHDR header, LRESULT &result)
 
 bool CPanel::OnCommand(unsigned code, unsigned itemID, LPARAM lParam, LRESULT &result)
 {
+  if (code==BN_CLICKED && lParam && ((HWND)lParam==_views[0] || (HWND)lParam==_views[1] || (HWND)lParam==_unlock))
+  {
+    if ((HWND)lParam==_unlock) UnlockThumbnails();
+    else SetListViewMode((HWND)lParam==_views[0]?3:0);
+    _listView.SetFocus();
+    result=0;
+    return true;
+  }
   if (itemID == kParentFolderID)
   {
     OpenParentFolder();
@@ -874,6 +891,7 @@ void CPanel::SetListViewMode(UInt32 index)
 {
   if (index >= 4)
     return;
+  if (index!=0) StopThumbnails();
   _listViewMode = index;
   const LONG_PTR oldStyle = _listView.GetStyle();
   const DWORD newStyle = kStyles[index];
@@ -881,6 +899,8 @@ void CPanel::SetListViewMode(UInt32 index)
   // DWORD tickCount1 = GetTickCount();
   if ((oldStyle & LVS_TYPEMASK) != (LONG_PTR)newStyle)
     _listView.SetStyle((oldStyle & ~(LONG_PTR)(DWORD)LVS_TYPEMASK) | (LONG_PTR)newStyle);
+  for (HWND view : _views) if (view) ::InvalidateRect(view,NULL,TRUE);
+  StartThumbnails();
   // RefreshListCtrlSaveFocused();
   /*
   DWORD tickCount2 = GetTickCount();

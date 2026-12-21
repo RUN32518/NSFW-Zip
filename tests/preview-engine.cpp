@@ -19,7 +19,7 @@ static int CheckDirectOpen(IInFolderArchive *agent,const wchar_t *source)
   wchar_t viewer[MAX_PATH];
   const DWORD n=GetFullPathNameW(L"Honeyview.exe",MAX_PATH,viewer,NULL);
   if (!n || n>=MAX_PATH || !NDesk::IsHoneyview(viewer) ||
-      !NDesk::SaveViewerPath(viewer) || !NDesk::Save(L"UseImageViewer",1) ||
+      !NDesk::SaveViewerPath(viewer) || !NDesk::Save(L"UseHoneyview",1) ||
       ResolveHoneyview()!=viewer) return 32;
   CMyComPtr<IFolderFolder> folder;
   UInt32 count=0;

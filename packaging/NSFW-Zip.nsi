@@ -472,6 +472,21 @@ Function InstallShell
     Abort
 FunctionEnd
 
+Function DetectHoneyview
+  ; Both interactive and silent installs use the file manager's own lookup.
+  ; Never replace the user's UseHoneyview or ImageViewerPath preferences.
+  ClearErrors
+  ExecWait '"$INSTDIR\NSFW-Zip.exe" --detect-honeyview' $0
+  ${If} ${Errors}
+  ${OrIf} $0 != 0
+    StrCpy $1 0
+  ${Else}
+    StrCpy $1 1
+  ${EndIf}
+  ClearErrors
+  WriteRegDWORD HKCU "${SETTINGS}" "HoneyviewDetected" $1
+FunctionEnd
+
 Section "NSFW-Zip"
   Call CheckFolder
   !insertmacro CheckLocks 1
@@ -499,6 +514,8 @@ Section "NSFW-Zip"
   CreateShortcut "${START}\NSFW-Zip.lnk" "$INSTDIR\NSFW-Zip.exe"
   CreateShortcut "${START}\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
   IfErrors shortcut_failed
+  Call DetectHoneyview
+  IfErrors registration_failed
   ReadRegStr $0 HKCU "${SETTINGS}" "Lang"
   ${If} $0 == ""
     ClearErrors

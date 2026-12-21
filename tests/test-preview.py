@@ -20,7 +20,7 @@ def run(lab):
     config = app / 'Config'
     config.mkdir()
 
-    def configure(enabled, language='zh-cn', layout=None):
+    def configure(enabled, language='zh-cn', layout=None, tree=0, limit=6):
         hive = ctypes.c_void_p()
         status = REG.RegLoadAppKeyW(str(config / 'Settings.dat'), ctypes.byref(hive),
                                     winreg.KEY_ALL_ACCESS, 0, 0)
@@ -29,6 +29,9 @@ def run(lab):
         try:
             with winreg.CreateKey(hive.value, r'Software\NSFW-Zip') as key:
                 winreg.SetValueEx(key, 'Lang', 0, winreg.REG_SZ, language)
+                for option, value in [('MenuPreviewTree', tree), ('MenuPreviewLimit', limit)]:
+                    if value is not None:
+                        winreg.SetValueEx(key, option, 0, winreg.REG_DWORD, value)
                 if enabled is not None:
                     winreg.SetValueEx(key, 'MenuPreview', 0, winreg.REG_DWORD, enabled)
                 if layout is not None:
@@ -65,8 +68,21 @@ def run(lab):
                 z.writestr(entry, data if entry.endswith('.bmp') else b'')
         return path
 
-    configure(None)
+    configure(None, tree=None, limit=None)
     pictures = make('测试', ['10.bmp', '2.bmp', '1.bmp', 'nested/5.bmp', '说明.txt'])
+    tree = menu(pictures)
+    assert tree[1:3] == ['nested', '└─ 5.bmp'] and len(tree) == 7, tree
+    configure(1, tree=1, limit=3)
+    tree = menu(make('tree', ['A/B/20.bmp', 'A/B/1.bmp', 'A/C/', 'Z.txt']))
+    assert tree[1:] == ['A', '└─ B', '└─ 1.bmp'] and '…' in tree[0], tree
+    configure(1, tree=1, limit=6)
+    tree = menu(lab / 'tree.zip')
+    assert tree[1:] == ['A', '├─ B', '│  ├─ 1.bmp', '│  └─ 20.bmp', '└─ C', 'Z.txt'], tree
+    configure(1, limit=1)
+    assert menu(pictures)[1:] == ['nested']
+    configure(1, limit=30)
+    assert len(menu(make('thirty', [f'{n}.bmp' for n in range(40)]))) == 31
+    configure(None)
     rows = menu(pictures)
     print(rows)
     assert rows[0].startswith('压缩文件预览 · 5 个文件') and '232.0 B' in rows[0]

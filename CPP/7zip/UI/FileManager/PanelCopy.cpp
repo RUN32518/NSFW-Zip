@@ -131,7 +131,7 @@ HRESULT CPanelCopyThread::ProcessVirt()
   {
     if (!options->hashMethods.IsEmpty())
       NeedShowRes = true;
-    else if (options->testMode)
+    else if (options->testMode && !options->thumbnailUnlock)
     {
       CProgressMessageBoxPair &pair = GetMessagePair(false); // GetMessagePair(ExtractCallbackSpec->Hash.NumErrors != 0);
       AddHashBundleRes(pair.Message, Hash);

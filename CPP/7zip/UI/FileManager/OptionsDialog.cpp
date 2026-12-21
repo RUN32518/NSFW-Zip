@@ -27,6 +27,7 @@
 
 #include "resource.h"
 #include "Desktop.h"
+#include "../Common/ArchivePreview.h"
 #include <commdlg.h>
 
 using namespace NWindows;
@@ -34,6 +35,7 @@ using namespace NWindows;
 class CPreviewPage: public NControl::CPropertyPage
 {
   bool ready=false;
+  bool viewerChanged=false;
   void EnablePath()
   {
     const bool on=IsButtonCheckedBool(IDC_VIEW_OTHER);
@@ -43,16 +45,20 @@ class CPreviewPage: public NControl::CPropertyPage
   bool OnInit() Z7_override
   {
     using namespace NDesk;
-    SetItemText(IDT_MENU_PREVIEW,Tr(L"请在“右键菜单”中设置“压缩文件预览”。",L"Configure Archive preview on the Context Menu tab."));
+    SetItemText(IDT_MENU_PREVIEW,Tr(L"压缩文件预览（右键菜单）",L"Archive preview (context menu)"));
+    SetItemText(IDT_ROW_LIMIT,Tr(L"预览文件数量限制 (1-30)",L"Preview item limit (1-30)"));
+    SetItemText(IDC_TREE_PREVIEW,Tr(L"以树形结构预览压缩文件",L"Show archive as a tree"));
+    unsigned rows=Read(L"MenuPreviewLimit",NPreview::DefaultRows);
+    ::SetDlgItemInt(*this,IDE_ROW_LIMIT,rows && rows<=NPreview::MaxRows?rows:NPreview::DefaultRows,FALSE);
+    CheckButton(IDC_TREE_PREVIEW,Read(L"MenuPreviewTree",1)!=0);
     SetItemText(IDT_VIEWER,Tr(L"图像查看器",L"Image viewer"));
-    SetItemText(IDC_VIEW_SYSTEM,Tr(L"自动查找 Honeyview",L"Find Honeyview automatically"));
-    SetItemText(IDC_VIEW_OTHER,Tr(L"手动指定 Honeyview.exe：",L"Specify Honeyview.exe:"));
-    SetItemText(IDT_VIEW_NOTE,Tr(L"直接用 Honeyview 打开压缩包。加密图片由 Honeyview 询问密码。无法直读时，临时提取前会先询问。",
-        L"Honeyview opens archives directly and asks for passwords. Temporary extraction requires confirmation."));
+    SetItemText(IDC_VIEW_SYSTEM,Tr(L"使用文件关联的程序（7-Zip 默认）",L"Use the associated application (7-Zip default)"));
+    SetItemText(IDC_VIEW_OTHER,Tr(L"使用 Honeyview（需单独安装）",L"Use Honeyview (separate installation)"));
+    SetItemText(IDT_VIEW_NOTE,Tr(L"Honeyview 单独询问密码。无法直读时，临时提取前会先询问。",
+        L"Honeyview opens archives directly and asks for passwords separately. Temporary extraction requires confirmation."));
     const UString path=ViewerPath();
-    const bool manual=Read(L"UseImageViewer") && IsHoneyview(path);
-    CheckButton(manual?IDC_VIEW_OTHER:IDC_VIEW_SYSTEM,true);
-    SetItemText(IDE_VIEW_PATH,manual?path:FindHoneyview());
+    CheckButton(UseHoneyview()?IDC_VIEW_OTHER:IDC_VIEW_SYSTEM,true);
+    SetItemText(IDE_VIEW_PATH,IsHoneyview(path)?path:FindHoneyview());
     EnablePath();
     ready=true;
     return CPropertyPage::OnInit();
@@ -68,8 +74,10 @@ class CPreviewPage: public NControl::CPropertyPage
       if (GetOpenFileNameW(&of)) SetItemText(IDE_VIEW_PATH,path);
       return true;
     }
-    if (ready && ((id==IDE_VIEW_PATH && code==EN_CHANGE) ||
+    if (ready && (((id==IDE_VIEW_PATH || id==IDE_ROW_LIMIT) && code==EN_CHANGE) ||
+        (id==IDC_TREE_PREVIEW && code==BN_CLICKED) ||
         ((id==IDC_VIEW_SYSTEM || id==IDC_VIEW_OTHER) && code==BN_CLICKED))) {
+      if (id==IDC_VIEW_SYSTEM || id==IDC_VIEW_OTHER || id==IDE_VIEW_PATH) viewerChanged=true;
       EnablePath();
       Changed();
     }
@@ -82,14 +90,22 @@ class CPreviewPage: public NControl::CPropertyPage
     UString path;
     GetItemText(IDE_VIEW_PATH,path);
     path.Trim();
-    if (custom && !IsHoneyview(path)) {
+    const unsigned limit=::GetDlgItemInt(*this,IDE_ROW_LIMIT,NULL,FALSE);
+    if (!limit || limit>NPreview::MaxRows) {
+      MessageBoxW(*this,Tr(L"请输入 1 到 30 之间的数量。",L"Enter a limit from 1 to 30."),L"NSFW-Zip",MB_ICONWARNING);
+      return PSNRET_INVALID_NOCHANGEPAGE;
+    }
+    if (viewerChanged && custom && !IsHoneyview(path)) {
       MessageBoxW(*this,Tr(L"请选择有效的 Honeyview.exe。",L"Choose a valid Honeyview.exe."),L"NSFW-Zip",MB_ICONWARNING);
       return PSNRET_INVALID_NOCHANGEPAGE;
     }
-    if ((custom && !SaveViewerPath(path)) || !Save(L"UseImageViewer",custom)) {
+    if ((viewerChanged && ((custom && !SaveViewerPath(path)) || !Save(L"UseHoneyview",custom))) ||
+        !Save(L"MenuPreviewLimit",limit) ||
+        !Save(L"MenuPreviewTree",IsButtonCheckedBool(IDC_TREE_PREVIEW))) {
       MessageBoxW(*this,Tr(L"无法保存预览设置。",L"Could not save preview settings."),L"NSFW-Zip",MB_ICONERROR);
       return PSNRET_INVALID_NOCHANGEPAGE;
     }
+    viewerChanged=false;
     return PSNRET_NOERROR;
   }
 };
