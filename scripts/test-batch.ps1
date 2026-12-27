@@ -1,28 +1,25 @@
-# Run after build-desktop.ps1 in a test account with NSFW-Zip closed.
+# Always use the portable test harness. -Portable is retained for existing callers.
 # Faults builds a separate GUI in build/. Never patch the distribution.
 [CmdletBinding()]
 param([switch]$Faults, [switch]$Portable, [string]$VisualStudioPath)
 $ErrorActionPreference = 'Stop'
+
+. "$PSScriptRoot\test-support.ps1"
+$testGuard=Enter-TestIsolation
+try {
 $root = Split-Path -Parent $PSScriptRoot
 if (!$VisualStudioPath) {
     $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
     $VisualStudioPath = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 }
 $vars = Join-Path $VisualStudioPath 'VC\Auxiliary\Build\vcvars64.bat'
-$previous = $env:NSFW_APP
-$priorIsolation = $env:NSFW_TEST_PORTABLE
 $priorCL = $env:CL
 Push-Location $root
 try {
-    $env:NSFW_APP = "$root\dist\NSFW-Zip-x64"
-    $env:NSFW_TEST_PORTABLE = '0'
-    $probe = 'shell-layout'
-    if ($Portable) {
-        $env:NSFW_TEST_PORTABLE = '1'
-        $env:NSFW_APP += '-Portable'
-        $env:CL = "$priorCL /DNSFWZIP_PORTABLE"
-        $probe += '-portable'
-    }
+    $env:NSFW_APP = "$root\dist\NSFW-Zip-x64-Portable"
+    $env:NSFW_TEST_PORTABLE = '1'
+    $env:CL = '/DNSFWZIP_PORTABLE'
+    $probe = 'shell-layout-portable'
     if (!$Faults) {
         & $env:ComSpec /d /c ('call "' + $vars + '" && cl /nologo /EHsc /utf-8 /Fo:build\'+$probe+'.obj /Fe:build\'+$probe+'.exe tests\shell-layout.cpp shell32.lib user32.lib ole32.lib uuid.lib')
         if ($LASTEXITCODE) { throw 'Shell probe compilation failed' }
@@ -33,7 +30,7 @@ try {
         foreach ($folder in 'C','CPP','Asm') {
             Copy-Item "$root\$folder" $work -Recurse
         }
-        Copy-Item $env:NSFW_APP "$work\app" -Recurse
+        New-TestCopy portable "$work\app"
         $env:NSFW_APP = "$work\app"
         Write-Host "Isolated test build $work"
         $from="$PWD\CPP\7zip\UI\GUI"
@@ -53,7 +50,15 @@ try {
 '@
         $b=$b.Replace('ShellExecuteW(NULL,L"open",dir.c_str(),NULL,NULL,SW_SHOWNORMAL);',$trace).Replace('if (!set) return E_NOTIMPL;', 'if (removed==1 && failed.find(L"partial_failure")!=wstring::npos) return E_ACCESSDENIED; if (!set) return E_NOTIMPL;').Replace('  const wstring &path=file.path;','  const wstring &path=file.path; if (path.find(L"no_bin")!=wstring::npos) return E_NOTIMPL;')
         if (!$b.Contains('partial_failure') -or !$b.Contains('no_bin') -or !$b.Contains('NSFW_TEST_LOG')) { throw 'Batch injection failed' }
+        $b=$b.Replace('HRESULT hr=s.allowed && !s.group.empty()?', 'HRESULT hr=s.allowed && failed.find(L"hold-back-")==wstring::npos && !s.group.empty()?')
         [IO.File]::WriteAllText("$to\Batch.cpp",$b)
+        # Observe the last call only. Never replace the real clipboard, launch folders or play audio in tests.
+        $view=[IO.File]::ReadAllText("$from\BatchView.cpp")
+        $view=$view.Replace('ShellExecuteW(v.wnd,L"open",dir.c_str(),NULL,NULL,SW_SHOWNORMAL);',$trace)
+        $view=$view.Replace('NWindows::ClipboardSetText(v.wnd,text);',('{ const wstring dir(text.Ptr()); '+$trace+' }'))
+        $view=$view.Replace('MessageBeep(MB_OK);',('{ const wstring dir(L"sound"); '+$trace+' }'))
+        if ($view.Contains('ShellExecuteW(') -or $view.Contains('ClipboardSetText(') -or $view.Contains('MessageBeep(')) { throw 'Unexpected task action' }
+        [IO.File]::WriteAllText("$to\BatchView.cpp",$view)
         $f=[IO.File]::ReadAllText("$from\PlannedExtract.cpp").Replace('      Disk now(e.output);','      if (e.output.find(L"full_disk")!=wstring::npos) { SetLastError(ERROR_DISK_FULL); SystemError(e.output); } Disk now(e.output);')
         if (!$f.Contains('full_disk')) { throw 'Disk injection failed' }
         [IO.File]::WriteAllText("$to\PlannedExtract.cpp",$f)
@@ -68,12 +73,14 @@ try {
         } finally {
             Pop-Location
         }
+        $env:NSFW_FAULT_ENGINE=(Get-FileHash -LiteralPath "$work\app\NSFW-ZipG.exe").Hash
         python -X utf8 tests/test-batch.py --faults
     }
     if ($LASTEXITCODE) { throw 'Batch tests failed' }
 } finally {
-    $env:NSFW_APP = $previous
-    $env:NSFW_TEST_PORTABLE = $priorIsolation
     $env:CL = $priorCL
     Pop-Location
+}
+} finally {
+    Exit-TestIsolation $testGuard
 }

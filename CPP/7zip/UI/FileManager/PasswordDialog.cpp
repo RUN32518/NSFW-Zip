@@ -42,7 +42,7 @@ bool CPasswordDialog::OnInit()
   FillPasswords(box);
   SetItemText(IDC_VAULT,Tr(L"密码管理器...",L"Password Manager..."));
   SetItemText(IDT_PASSWORD_CP,Tr(L"密码编码：",L"Password encoding:"));
-  SetItemText(IDC_REUSE,Tr(L"将此密码用于本次剩余压缩包",L"Reuse for remaining archives"));
+  SetItemText(IDC_REUSE,Tr(L"全部应用",L"Apply to all"));
   SetItemText(IDC_SKIP_ARCHIVE,Tr(L"跳过",L"Skip"));
   SetItemText(IDT_ARCHIVE,retryMessage.IsEmpty()?archive:retryMessage+L"\r\n"+archive);
   ShowItem_Bool(IDC_REUSE,batch);

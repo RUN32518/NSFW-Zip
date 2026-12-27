@@ -65,7 +65,7 @@ struct CExtractOptions: public CExtractOptionsBase
   bool BesideSource = false;
   bool DeleteSource = false;
   bool NamedFolder = false;
-  mutable UString ActualFolder;
+  mutable UString ActualFolder, ActualFile;
   mutable UString OutputBase;
   mutable UString CompoundName;
   bool CleanMetadata = true;

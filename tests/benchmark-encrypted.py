@@ -1,11 +1,13 @@
 """Compare two existing x64 builds on the same inputs. Run from the repository root."""
 import sys,os,runpy,statistics,hashlib,secrets,json
 from pathlib import Path
-root=Path.cwd()
+import isolation
+root=isolation.ROOT
 sys.path.insert(0,str(root/'build/fixtures-lib'))
 import pyzipper,py7zr
-globals().update({k:v for k,v in runpy.run_path("tests/test-extraction.py").items() if not k.startswith("__")})
-apps=[Path(path).resolve() for path in sys.argv[1:]]
+globals().update({k:v for k,v in runpy.run_path(str(root/'tests/test-extraction.py')).items() if not k.startswith("__")})
+apps=[isolation.copy_portable(OUT/f'build-{i}',path,benchmark=True)
+      for i,path in enumerate(a for a in sys.argv[1:] if a!='--smoke')]
 assert len(apps)==2,"Pass the old and new application directories"
 def engine(app):
     # Ignore only the linker timestamps in the COFF and debug headers.
@@ -81,8 +83,11 @@ def benchcase(name,unit,count,method):
                                    savedPercent=round(100*(1-b/a),1)))
     (OUT/"speed.json").write_text(json.dumps(report,indent=2),encoding="utf8")
     print(name,results,'medians',a,b,'saved',round(100*(1-b/a),1),'%',flush=True)
-benchcase('multi',1,256,0)
-benchcase('single',256,1,0)
-benchcase('deflate',256,1,8)
-benchcase('lzma',128,1,7)
-benchcase('lzma-mixed',128,1,7)
+if '--smoke' in sys.argv:
+    benchcase('smoke',1,1,0)
+else:
+    benchcase('multi',1,256,0)
+    benchcase('single',256,1,0)
+    benchcase('deflate',256,1,8)
+    benchcase('lzma',128,1,7)
+    benchcase('lzma-mixed',128,1,7)

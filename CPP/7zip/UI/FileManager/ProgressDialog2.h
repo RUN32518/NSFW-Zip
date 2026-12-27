@@ -3,6 +3,8 @@
 #ifndef ZIP7_INC_PROGRESS_DIALOG_2_H
 #define ZIP7_INC_PROGRESS_DIALOG_2_H
 
+#include <functional>
+
 #include "../../../Common/MyCom.h"
 
 #include "../../../Windows/ErrorMsg.h"
@@ -113,6 +115,7 @@ class CProgressDialog: public NWindows::NControl::CModalDialog
   bool _waitCloseByCancelButton;
   bool _cancelWasPressed;
   bool _inCancelMessageBox;
+  const std::function<void(HWND)> *_pendingPrompt = NULL;
   bool _externalCloseMessageWasReceived;
   bool _background;
 public:
@@ -261,6 +264,8 @@ public:
   #endif
 
   CProgressDialog();
+  void PrepareForPrompt();
+  void RunPrompt(const std::function<void(HWND)> &prompt);
   void WaitCreating()
   {
     _createDialogEvent.Set();

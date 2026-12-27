@@ -21,6 +21,9 @@
 #include "OpenArchive.h"
 
 #include "HashCalc.h"
+#ifdef NSFWZIP_PLANNER
+#include "../GUI/Inspect.h"
+#endif
 
 #ifndef Z7_SFX
 
@@ -507,7 +510,9 @@ public:
   bool StageFailed = false;
   bool Incomplete = false;
   const UStringVector *Inputs = NULL, *Volumes = NULL;
-  UString TrackRoot, SingleFolder;
+  UString TrackRoot, SingleFolder, SingleFile;
+  NPlan::CompareSource Compare;
+  bool ConflictSkipped = false;
   bool MultipleOutputs = false;
   CByteBuffer CompletedItems;
 #endif

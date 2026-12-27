@@ -32,6 +32,8 @@ extern bool g_DisableUserQuestions;
 static const UINT_PTR kTimerID = 3;
 
 static const UINT kCloseMessage = WM_APP + 1;
+static const UINT kShowPromptOwner = WM_APP + 2;
+static const UINT kRunPrompt = WM_APP + 3;
 // we can't use WM_USER, since WM_USER can be used by standard Windows procedure for Dialog
 
 static const UINT kTimerElapse =
@@ -343,8 +345,43 @@ void CProgressDialog::EnableErrorsControls(bool enable)
   ShowItem_Bool(IDL_PROGRESS_MESSAGES, enable);
 }
 
+// A fast worker can post a completion message before DialogBox first shows
+// the owner. An owned message box alone has no independent taskbar button.
+static void RevealProgress(HWND progress)
+{
+  HWND root = GetAncestor(progress, GA_ROOTOWNER);
+  if (root && root != progress && IsIconic(root))
+    ShowWindow(root, SW_RESTORE);
+  if (IsIconic(progress))
+    ShowWindow(progress, SW_RESTORE);
+  else if (!IsWindowVisible(progress))
+    ShowWindow(progress, SW_SHOWNOACTIVATE);
+}
+
+void CProgressDialog::PrepareForPrompt()
+{
+  WaitCreating();
+  // The worker must not manipulate the UI while the dialog is initializing.
+  ::SendMessageW(*this, kShowPromptOwner, 0, 0);
+}
+
+// Show the modal prompt on its owner's thread. The extraction worker waits
+// for the decision, just as it would if it called DialogBox itself.
+void CProgressDialog::RunPrompt(const std::function<void(HWND)> &prompt)
+{
+  WaitCreating();
+  _pendingPrompt = &prompt;
+  ::SendMessageW(*this, kRunPrompt, 0, 0);
+  _pendingPrompt = NULL;
+}
+
 bool CProgressDialog::OnInit()
 {
+#ifdef NSFWZIP_PLANNER
+  if (!::GetWindow(*this, GW_OWNER))
+    ::SetWindowLongPtrW(*this, GWL_EXSTYLE,
+        ::GetWindowLongPtrW(*this, GWL_EXSTYLE) | WS_EX_APPWINDOW);
+#endif
   _hwndForTaskbar = MainWindow;
   if (!_hwndForTaskbar)
     _hwndForTaskbar = GetParent();
@@ -763,7 +800,13 @@ void CProgressDialog::UpdateStatInfo(bool showAll)
 
   ShowSize(IDT_PROGRESS_TOTAL_VAL, total, _totalBytes_Prev);
 
-  _elapsedTime += (curTime - _prevTime);
+#ifdef NSFWZIP_PLANNER
+  UInt64 batchSpeed = 0;
+  if (Tasks)
+    _elapsedTime = Tasks->Sample(completed, batchSpeed);
+  else
+#endif
+    _elapsedTime += (curTime - _prevTime);
   _prevTime = curTime;
   UInt64 elapsedSec = _elapsedTime / 1000;
   bool elapsedChanged = false;
@@ -793,6 +836,16 @@ void CProgressDialog::UpdateStatInfo(bool showAll)
       }
     }
 
+#ifdef NSFWZIP_PLANNER
+    if (Tasks && (!batchSpeed || IS_UNDEFINED_VAL(progressTotal)))
+    {
+      INIT_AS_UNDEFINED(_prevRemainingSec)
+      INIT_AS_UNDEFINED(_prevSpeed)
+      SetItemText(IDT_PROGRESS_REMAINING_VAL, showAll ? L"00:00:00" : L"—");
+      SetItemText(IDT_PROGRESS_SPEED_VAL, L"—");
+    }
+    else
+#endif
     if (progressCompleted != 0)
     {
       if (IS_UNDEFINED_VAL(progressTotal))
@@ -807,8 +860,20 @@ void CProgressDialog::UpdateStatInfo(bool showAll)
       {
         UInt64 remainingTime = 0;
         if (progressCompleted < progressTotal)
-          remainingTime = MyMultAndDiv(_elapsedTime, progressTotal - progressCompleted, progressCompleted);
+        {
+#ifdef NSFWZIP_PLANNER
+          if (Tasks)
+            remainingTime = MyMultAndDiv(1000, progressTotal - progressCompleted, batchSpeed);
+          else
+#endif
+            remainingTime = MyMultAndDiv(_elapsedTime, progressTotal - progressCompleted, progressCompleted);
+        }
         UInt64 remainingSec = remainingTime / 1000;
+#ifdef NSFWZIP_PLANNER
+        if (Tasks && !showAll && progressCompleted < progressTotal &&
+            (remainingTime % 1000 || !remainingTime))
+          ++remainingSec;
+#endif
         if (remainingSec != _prevRemainingSec)
         {
           _prevRemainingSec = remainingSec;
@@ -821,6 +886,9 @@ void CProgressDialog::UpdateStatInfo(bool showAll)
         const UInt64 elapsedTime = (_elapsedTime == 0) ? 1 : _elapsedTime;
         // 22.02: progressCompleted can be for number of files
         UInt64 v = (completed * 1000) / elapsedTime;
+#ifdef NSFWZIP_PLANNER
+        if (Tasks) v = batchSpeed;
+#endif
         Byte c = 0;
         unsigned moveBits = 0;
              if (v >= ((UInt64)10000 << 10)) { moveBits = 20; c = 'M'; }
@@ -1035,6 +1103,16 @@ bool CProgressDialog::OnExternalCloseMessage()
     thereAreMessages = !Sync.Messages.IsEmpty();
     fm = Sync.FinalMessage;
   }
+  bool needsAttention = thereAreMessages || !fm.ErrorMessage.Message.IsEmpty();
+#ifdef NSFWZIP_PLANNER
+  if (Tasks && Tasks->HasProblems()) needsAttention = true;
+#endif
+  if (needsAttention && !_cancelWasPressed && !g_DisableUserQuestions)
+  {
+    RevealProgress(*this);
+    if (!::SetForegroundWindow(*this))
+      ::FlashWindow(*this, TRUE);
+  }
 #ifdef NSFWZIP_PLANNER
   if (Tasks && !_cancelWasPressed && !g_DisableUserQuestions && Tasks->Finish(Sync))
   {
@@ -1052,7 +1130,7 @@ bool CProgressDialog::OnExternalCloseMessage()
     if (fm.ErrorMessage.Title.IsEmpty())
       fm.ErrorMessage.Title = "NSFW-Zip";
     if (!g_DisableUserQuestions)
-      MessageBoxW(*this, fm.ErrorMessage.Message, fm.ErrorMessage.Title, MB_ICONERROR);
+      MessageBoxW(*this, fm.ErrorMessage.Message, fm.ErrorMessage.Title, MB_ICONERROR | MB_SETFOREGROUND);
   }
   else if (!thereAreMessages)
   {
@@ -1083,6 +1161,25 @@ bool CProgressDialog::OnMessage(UINT message, WPARAM wParam, LPARAM lParam)
 {
   switch (message)
   {
+#ifdef NSFWZIP_PLANNER
+    case WM_CONTEXTMENU:
+      if (Tasks && Tasks->ContextMenu((HWND)wParam,lParam)) return true;
+      break;
+#endif
+    case kRunPrompt:
+    {
+      const std::function<void(HWND)> *prompt = _pendingPrompt;
+      _pendingPrompt = NULL;
+      if (prompt)
+      {
+        RevealProgress(*this);
+        (*prompt)(*this);
+      }
+      return true;
+    }
+    case kShowPromptOwner:
+      RevealProgress(*this);
+      return true;
     case kCloseMessage:
     {
       if (_timer)
@@ -1166,6 +1263,9 @@ void CProgressDialog::OnPauseButton()
 {
   bool paused = !Sync.Get_Paused();
   Sync.Set_Paused(paused);
+#ifdef NSFWZIP_PLANNER
+  if (Tasks) Tasks->Wait(paused);
+#endif
   UInt32 curTime = ::GetTickCount();
   if (paused)
     _elapsedTime += (curTime - _prevTime);

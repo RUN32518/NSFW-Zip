@@ -8,37 +8,7 @@
 #include <string>
 #define CHECK(condition) do { if (!(condition)) throw #condition; } while (0)
 
-struct PrivateRegistry {
-    HKEY roots[3] = {HKEY_CLASSES_ROOT, HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER};
-    HKEY keys[3]{};
-    std::wstring location;
-    unsigned mapped = 0;
-    bool created = false;
-    void start() {
-        location = L"Software\\NSFWZip-Test-" + std::to_wstring(GetCurrentProcessId())
-            + L"-" + std::to_wstring(GetTickCount());
-        DWORD disposition = 0;
-        HKEY parent{};
-        CHECK(!RegCreateKeyExW(HKEY_CURRENT_USER, location.c_str(), 0, nullptr, 0,
-            KEY_ALL_ACCESS, nullptr, &parent, &disposition));
-        RegCloseKey(parent);
-        CHECK(disposition == REG_CREATED_NEW_KEY);
-        created = true;
-        for (unsigned i = 0; i < 3; ++i) {
-            const auto path = location + L"\\" + std::to_wstring(i);
-            CHECK(!RegCreateKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, nullptr, 0,
-                KEY_ALL_ACCESS, nullptr, &keys[i], nullptr));
-            CHECK(!RegOverridePredefKey(roots[i], keys[i]));
-            ++mapped;
-        }
-    }
-    ~PrivateRegistry() {
-        while (mapped) RegOverridePredefKey(roots[--mapped], nullptr);
-        for (auto key : keys) if (key) RegCloseKey(key);
-        if (created && RegDeleteTreeW(HKEY_CURRENT_USER, location.c_str()))
-            std::fprintf(stderr, "Test registry cleanup failed\n");
-    }
-};
+#include "private-registry.h"
 
 static std::wstring read(HKEY key, const wchar_t *path, const wchar_t *name = nullptr) {
     wchar_t buf[1024]{};
@@ -80,23 +50,18 @@ static void associations(HKEY root) {
 int wmain(int argc, wchar_t **argv) try {
     CHECK(argc == 2);
     const HMODULE dll = LoadLibraryW(argv[1]);
-    CHECK(dll);
+    CHECK(dll && GetProcAddress(dll, "NSFWZipTestRegistry"));
     using Register = HRESULT (WINAPI *)();
     auto add = reinterpret_cast<Register>(GetProcAddress(dll, "DllRegisterServer"));
     auto remove = reinterpret_cast<Register>(GetProcAddress(dll, "DllUnregisterServer"));
     CHECK(add && remove);
-    PrivateRegistry isolated;
-    isolated.start();
+    (void)RegistryLab::Get();
     put(HKEY_CURRENT_USER, L"Software\\7-Zip", L"keep");
     SaveRegLang(L"zh-cn");
     UString lang;
     ReadRegLang(lang);
     CHECK(lang == L"zh-cn");
-#ifdef NSFWZIP_PORTABLE
-    CHECK(read(HKEY_CURRENT_USER, L"Software\\NSFW-Zip", L"Lang").empty());
-#else
     CHECK(read(HKEY_CURRENT_USER, L"Software\\NSFW-Zip", L"Lang") == L"zh-cn");
-#endif
     CHECK(read(HKEY_CURRENT_USER, L"Software\\7-Zip", L"Lang").empty());
     associations(HKEY_CURRENT_USER);
     associations(HKEY_LOCAL_MACHINE);

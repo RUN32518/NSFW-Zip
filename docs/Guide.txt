@@ -1,4 +1,4 @@
-NSFW-Zip 1.2.0  |  Windows x64
+NSFW-Zip 1.3.0  |  Windows x64
 简体中文 · English below
 
 第一次使用
@@ -10,7 +10,8 @@ NSFW-Zip 1.2.0  |  Windows x64
 预览压缩包和连续看图
   在「工具 → 选项 → 右键菜单」中勾选或移动「压缩文件预览」。
   一级和二级菜单分别设置，默认仅在一级显示。
-  右键单个本地压缩包可查看文件总数、解压后大小和目录树。
+  最后一个可见的 NSFW-Zip 一级菜单项下方会自动显示一条分隔线。
+  右键单个本地压缩包可查看文件总数和目录树。菜单图标默认开启。
   同一进程内最多缓存 16 条成功的目录预览，30 秒后失效。
   修改文件或调整预览设置后会重新读取。
   在「工具 → 选项 → 预览」中设置数量限制（1 到 30，默认 6）。
@@ -21,6 +22,8 @@ NSFW-Zip 1.2.0  |  Windows x64
   关闭树形结构后显示顶层项目。仅有一个外层目录时显示文件路径。
   网络路径、脱机文件、文件名加密或读取超时时可能不显示预览。
 
+  如果打开压缩包后各级文件都列在一起，可取消「查看 → 平铺显示」，
+  恢复逐层浏览。此选项只改变列表显示，不改变压缩包内容。
   右下角按钮可切换「查看详情」和「查看大图标」，快捷键分别为
   Ctrl+Shift+4 和 Ctrl+Shift+1。大图标模式按需在内存中生成缩略图。
   按住 Ctrl 滚动鼠标滚轮，可在 16、32、64、128 和 256 五档间切换。
@@ -59,12 +62,47 @@ NSFW-Zip 1.2.0  |  Windows x64
   四种重命名模式默认过滤常见系统元数据，开关在「工具 → 选项 → 设置」。
   过滤后仅剩一个顶层散文件或只有空目录时，直接保留原结构。
 
+解压结果预览与比较
+  整包提取时，在「解压文件…」中点击「预览…」。左侧显示包内目录，
+  右侧显示预计输出。选择节点查看路径。多个压缩包可逐个切换预览。
+  可试选解压方式、目标目录和本次重命名解压的元数据过滤选项。
+  点击「应用」返回解压窗口，取消则放弃预览中的改动。
+  过滤、自动编号与已有目标会标在树中。需要读取内容才能确定的项目
+  标为待确认。预览不会写入目标或删除源文件，正式解压会重新检查。
+  单独选择包内部分文件仍使用普通提取。
+
+  遇到重名或报错时，切回 NSFW-Zip 可同时看到提示框和进度窗口。
+  切换到其他应用时，提示框不会一直挡在前面。
+  文件重名时，点击「比较文件内容」可并列查看路径、大小和修改时间。
+  大小相同会逐字节比较。可取消比较，关闭后自行决定是否覆盖。
+  无法读取、密码有误或目标变化时，请检查文件后重试。
+  比较加密文件可能需要单独输入密码。固实包可能需要读取前面的数据。
+
 密码与编码
   在「工具 → 选项 → 密码」打开密码管理器。可手动添加名称、密码和备注。
   下拉框优先显示名称，未命名的记录会显示密码。管理器中密码明文可见。
-  需要时自行选择，可在一次批处理中复用。不会自动遍历已保存密码。
+  勾选「全部应用」可将当前密码用于本批剩余压缩包。不会自动遍历密码库。
   文件名乱码时在「编码」页启用预览，或手动指定文件名编码。
   旧 ZIP 的密码编码单独选择。更改文件名编码不会修正密码编码。
+
+文件名对照、相邻压缩包和设置迁移
+  在 ZIP 内点击「编码 → 对照预览及其他编码…」。表格按行对照
+  自动检测、UTF-8、GBK、日语 CP932 和 Big5。点击列标题或使用
+  下拉框选择编码。下方显示所选文件名，无法解码的样本会明确标注。
+  仅对缺少明确 Unicode 信息的非 ASCII 名称采样。批量解压时若启用
+  了检测不确定时的预览，可选仅当前包或本批生效。不会改变密码编码。
+  在外层压缩包中，使用「查看」菜单中的上一个或下一个压缩包，
+  或按 Alt+↑ / Alt+↓。按所在目录的文件名自然顺序切换，
+  常见分卷只列首卷，首尾不循环。失败或取消时保留原包与位置。
+  在「工具 → 选项 → 预览 → 相邻压缩包」中可开关或修改快捷键。
+  点击输入框并按组合键，用 Backspace 清空。仅当前文件列表响应。
+  快捷键默认启用，双面板默认关闭。在双面板启用后，默认的 Alt+↑
+  会取代同步目录，只切换当前面板。关闭快捷键仍可使用「查看」菜单。
+  先应用其他更改，再到「工具 → 选项 → 设置迁移」导出 .nszcfg。
+  安装版、便携版可相互导入。导入或恢复默认只影响列出的菜单、
+  解压、过滤、编码、预览、切换快捷键、查看器及缩略图选项。密码、历史记录、
+  关联和外壳注册保持独立。确认后关闭选项。只导入可信来源的文件，
+  注意永久删除选项。Honeyview 路径不可用时，请在源端修正后重新导出。
 
 批量提取
   选中多个压缩包提取时，可在进度窗口展开「详细信息」查看每包的
@@ -78,6 +116,18 @@ NSFW-Zip 1.2.0  |  Windows x64
   重试会重新提取整个失败或跳过的包。解压成功但删除失败的包不重试。
   关闭窗口后不保留队列。
 
+任务操作与进度
+  用 Ctrl 多选、Shift 连选。右键可复制源文件路径、实际目标路径或
+  错误信息。单选时还可打开源目录或解压后的文件夹。单个散文件
+  复制的是文件路径，打开的是所在目录。删除失败计入完成并单列数量。
+  本轮结束后，「重试选中的任务」只处理选中的失败和跳过项。
+  「仅重试因密码跳过的任务」处理整批中仍因密码跳过的包，不限于选区。
+  进度窗口分别显示本轮与当前包的进度。速度和剩余时间按最近约 5 秒
+  的压缩数据处理量估算，数据不足时显示「—」。暂停、等待密码和
+  等待重名选择的时间不计入用时。重试时重新计时。
+  「工具 → 选项 → 设置」中的「全部任务完成后播放提示音」默认关闭。
+  开启后每轮结束时请求播放一次系统提示音，取消时不播放。
+
 菜单与源文件
   在「工具 → 选项 → 右键菜单」分别编辑一级菜单和二级菜单。
   普通解压保留源包。「并删除」命令默认关闭。选择该命令或在本次
@@ -89,7 +139,10 @@ NSFW-Zip 1.2.0  |  Windows x64
 
 升级与迁移
   安装版请先关闭程序，再用原目录覆盖安装。安装与便携版配置独立。
-  便携版在 Config 下保存数据。移动前取消该副本的右键集成和文件关联。
+  若仍显示旧版右键菜单，可等到下次登录。重启电脑选项默认不勾选，
+  点击「完成」后还需确认。请先保存工作并等待文件传输结束。
+  便携版在 Config 下保存数据。升级时保留该目录，首次试用可另解压到空目录。
+  移动前取消该副本的右键集成和文件关联。
   密码由当前 Windows 用户保护，换账户或换电脑后可能无法读取。
   7-Zip x64 格式和编解码器插件可分别放在程序目录的 Formats 和 Codecs
   子目录中。只使用可信 DLL，关闭并重开程序。请勿替换配套的 7z.dll。
@@ -103,14 +156,15 @@ the NSFW-Zip context menu. Customize both levels in Tools > Options.
 
 In Tools > Options > Context Menu, enable or move Archive preview on
 either menu level. The top level is enabled by default.
+A separator automatically follows the last visible top-level NSFW-Zip item.
 Setup detects Honeyview on installation and upgrade and uses it by default
 when available. Otherwise, and on first use of the portable edition, 7-Zip
 temporarily extracts the selected image and opens it with the associated
 application. Tools > Options > Preview lets you choose the viewer or specify
 Honeyview.exe. Upgrades preserve manual selections and custom paths.
 The same tab controls the tree and item limit for the context menu.
-Right-click a local archive to see the file count, unpacked size and up to
-six entries by default. Set a limit of 1 to 30, counting folders as separate
+Menu icons are on by default. Right-click a local archive to see the file
+count and up to six entries. Set a limit of 1 to 30, counting folders as separate
 entries. In the default tree view, top-level entries take priority.
 Remaining slots go to deeper levels in order. Folders come first within
 each directory. Children are indented below their parents. The preview
@@ -120,6 +174,8 @@ encrypted headers and slow reads may have no preview. Each shell process
 caches up to 16 successful listings in memory for 30 seconds. Changes to the
 archive or preview settings invalidate the matching entry.
 
+If files from subfolders appear together, turn off View > Flat View to
+browse one level at a time. This setting only changes the display.
 Use the bottom-right Details (Ctrl+Shift+4) and Large icons (Ctrl+Shift+1)
 buttons to switch views. Use Ctrl+mouse wheel for 16, 32, 64, 128 or 256
 logical pixels. Large icons restores the last size. Visible thumbnails load
@@ -149,7 +205,50 @@ folder and numbers duplicate names. All Folders preserves the tree and
 numbers renamed subfolders. The four rename modes filter common metadata
 by default. This can be disabled in Settings.
 
+Extraction preview and comparison
+For whole archives, choose Preview in the Extract dialog. Compare the
+original tree on the left with the expected output on the right. Select
+a node for its path. For batches, select each archive in turn. Change
+the mode, destination or metadata filter for this operation. Apply returns
+the choices to Extract. Cancel discards the preview changes.
+Filtered items, automatic numbering and disk conflicts are marked.
+Items requiring decoding may be pending. Preview never writes output or
+removes sources. Extraction checks the destination again. Partial selections
+still use ordinary extraction.
+
+Switch back to NSFW-Zip to see a conflict or error dialog in front of the
+progress window. Other applications can cover both windows.
+For a file conflict, choose Compare contents to see both paths, sizes and
+modification times. Equal sizes trigger a byte comparison. Cancel or close
+the comparison to return to the conflict decision. Check access, password
+and destination changes if comparison fails. Encrypted files may require
+a separate password prompt. Solid archives may require reading earlier data.
+
+Filename comparison, navigation and settings transfer
+In a ZIP, open Encoding > Compare and other encodings. Compare the same
+legacy filenames in Auto, UTF-8, GBK, CP932 and Big5. Click a column
+header or use the dropdown. The field below shows the selected name.
+Unicode names are preserved. During extraction, uncertain detection can
+prompt for a choice for this archive or the rest of this batch. Neither
+choice changes saved defaults or password encoding.
+Use View > Previous archive / Next archive or Alt+↑ / Alt+↓ in a
+top-level archive. Common archives in the same folder are ordered by
+natural filename. Split sets appear once. Navigation stops at each end.
+Cancellation and open failures leave the current location intact.
+Under Tools > Options > Preview > Adjacent archives, press a combination
+in either field or use Backspace to clear it. Shortcuts work in the focused
+file list and are on by default except in two-panel mode. Enabling them
+there makes the default Alt+Up replace folder synchronization. Only the
+focused panel switches. The View menu works with shortcuts turned off.
+Apply any pending changes before using Tools > Options > Transfer. Save
+a .nszcfg file to transfer menu, extraction, filtering, encoding, preview,
+shortcut, viewer and thumbnail settings between editions. Import and restore close
+Options after confirmation. Passwords, history, associations and shell
+registration stay separate. Only import trusted files. Check permanent
+deletion preferences. Fix unavailable Honeyview paths before re-exporting.
+
 Use Passwords to manage entries. Select a password manually when prompted.
+Select Apply to all to reuse it for the remaining archives in this batch.
 Unnamed entries show the password. The manager displays passwords in plain
 text. Filename encoding and legacy ZIP password encoding are separate.
 
@@ -164,14 +263,33 @@ failures or Retry failed / skipped before closing. Retry processes entire
 archives and excludes successful extractions, even if source removal failed.
 Closing the window discards the queue.
 
+Batch actions and progress
+Use Ctrl or Shift to select rows. Right-click to copy source paths, actual
+output paths or errors. Select one task to open its source or output folder.
+For a single loose file, Copy output path includes the filename. Open output
+folder opens its parent. Removal failures count as done and are also tallied
+separately. After a round, Retry selected tasks includes only failed or
+skipped selections. Retry password skips only covers the entire batch,
+regardless of selection.
+The window shows both round and current archive progress. Speed and time
+left use about five seconds of compressed input history. A dash means
+there is too little data. Pauses and password or conflict prompts stop
+the clock. A retry starts a fresh timer.
+Under Tools > Options > Settings, Play a sound when all tasks finish is
+off by default. Enable it for one system sound per completed round.
+Cancelling a round suppresses the sound.
+
 Ordinary extraction keeps the source. Delete variants are disabled by default.
 When requested, deletion requires complete output and successful available
 checks. Formats without content checksums rely on the engine and output.
 Skipped or failed archives are retained. Review errors for individual volumes.
 The default is the Recycle Bin. Permanent deletion cannot be undone there.
 
-Close the application and upgrade in place. Portable settings are stored in
-Config. Unregister the portable context menu and file associations before
+Close the application and upgrade in place. An older context menu may remain
+until the next sign-in. Restarting the PC is optional, unchecked by default
+and requires confirmation. Save your work and finish file transfers first.
+Keep Config when upgrading a portable copy. For a separate trial, extract to
+an empty folder. Unregister the portable context menu and file associations before
 moving it. Protected passwords may not work on a different account or PC.
 Use trusted, compatible x64 plugins in Formats or Codecs beside the program.
 Restart the application. Keep the supplied 7z.dll.

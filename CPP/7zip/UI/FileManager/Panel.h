@@ -173,7 +173,8 @@ struct CTempFileInfo
 
 struct CFolderLink: public CTempFileInfo
 {
-  UInt32 Encoding = 0;
+  UInt32 Encoding = 0, AutomaticEncoding = 0;
+  AStringVector NameSamples;
   bool IsVirtual; // == true (if archive was open via IInStream):
                   //    archive was open from another archive,
                   //    archive size meets the size conditions derived from g_RAM_Size.
@@ -651,6 +652,7 @@ public:
   }
 
   void SetSortRawStatus();
+  void SortListRows();
   void OnLeftClick(MY_NMLISTVIEW_NMITEMACTIVATE *itemActivate);
   bool OnRightClick(MY_NMLISTVIEW_NMITEMACTIVATE *itemActivate, LRESULT &result);
   void ShowColumnsContextMenu(int x, int y);
@@ -886,7 +888,7 @@ public:
       const CTempFileInfo &tempFileInfo,
       const UString &virtualFilePath,
       const UString &arcFormat,
-      COpenResult &openRes);
+      COpenResult &openRes,bool replace=false);
 
   HRESULT OpenAsArc_Msg(IInStream *inStream,
       const CTempFileInfo &tempFileInfo,
@@ -917,6 +919,7 @@ public:
   void ChangeComment();
 
   bool ZoomIcons(int delta);
+  void ReloadThumbnailSize() { StopThumbnails(); _zoom=0; _wheelDelta=0; }
   void SetListViewMode(UInt32 index);
   UInt32 GetListViewMode() const { return _listViewMode; }
   PROPID GetSortID() const { return _sortID; }
@@ -940,6 +943,12 @@ public:
   int FindDir_InOperatedList(const CRecordVector<UInt32> &indices) const;
   void GetFilePaths(const CRecordVector<UInt32> &indices, UStringVector &paths) const;
   void ExtractArchives();
+  bool CanSwitchArchive() const;
+  bool IsArchiveKeyTarget(HWND target) const {
+    return target==(HWND)_listView && target==::GetFocus() &&
+        !ListView_GetEditControl(target) && CanSwitchArchive();
+  }
+  void SwitchArchive(int direction);
   void EncodingMenu();
   UInt32 NextEncoding = (UInt32)-1;
   void TestArchives();

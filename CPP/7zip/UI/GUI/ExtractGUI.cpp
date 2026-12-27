@@ -99,6 +99,10 @@ public:
 #ifndef Z7_SFX
 void CThreadExtracting::ProcessWasFinished_GuiVirt()
 {
+#ifdef NSFWZIP_PLANNER
+  if (Tasks && Result!=E_ABORT && !Sync.Get_Stopped())
+    Tasks->Completed();
+#endif
   if (HashBundle && !Pairs.IsEmpty())
     ShowHashResults(Pairs, *this);
 }
@@ -210,6 +214,9 @@ HRESULT ExtractGUI(
       dialog.CanDelete=wildcardCensor.AreAllAllowed() && !options.StdInMode && !options.StdOutMode &&
           !options.ExcludeDirItems && !options.ExcludeFileItems;
       dialog.DeleteSource=options.DeleteSource;
+      dialog.PreviewData.codecs=codecs;
+      dialog.PreviewData.archives=&archivePathsFull;
+      dialog.PreviewData.clean=ReadCleanMetadata();
 #endif
       FString outputDirFull;
       if (!MyGetFullPathName(outputDir, outputDirFull))
@@ -244,6 +251,7 @@ HRESULT ExtractGUI(
       outputDir = us2fs(dialog.DirPath);
 #ifdef NSFWZIP_PLANNER
       options.PlanMode = dialog.PlanMode;
+      options.CleanMetadata = dialog.PreviewData.clean;
       options.DeleteSource=dialog.DeleteSource;
       options.BesideSource=false;
       options.NamedFolder=false;
@@ -288,7 +296,7 @@ HRESULT ExtractGUI(
 #ifdef NSFWZIP_PLANNER
   if (options.PlanMode != NPlan::Ordinary)
   {
-    options.CleanMetadata = options.PlanMode != NPlan::AutoExtract && ReadCleanMetadata();
+    options.CleanMetadata = options.PlanMode != NPlan::AutoExtract && (showDialog ? options.CleanMetadata : ReadCleanMetadata());
     options.PathMode = NExtract::NPathMode::kFullPaths;
     options.OverwriteMode = NExtract::NOverwriteMode::kAsk;
     options.NtOptions.NtSecurity.Val = false;
@@ -301,6 +309,7 @@ HRESULT ExtractGUI(
   NBatch::Board board;
   const bool batch = archivePathsFull.Size()>1 && !options.TestMode && !options.StdInMode &&
       !options.StdOutMode && !hb && board.Init(archivePathsFull,options.DeleteSource);
+  NDesk::BeginEncodingBatch();
   const UInt32 initialPasswordCP=NDesk::passwordCP;
   for (;;)
   {
@@ -344,6 +353,7 @@ HRESULT ExtractGUI(
   if (board.Retry)
   {
     board.PrepareRetry();
+    for (int &policy:options.BatchConflict) policy=0;
     extractCallback->PasswordIsDefined=false;
     extractCallback->Password.Wipe_and_Empty();
     NDesk::skip=NDesk::retry=NDesk::reuse=false;

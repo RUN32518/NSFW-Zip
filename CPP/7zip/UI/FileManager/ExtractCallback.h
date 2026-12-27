@@ -279,6 +279,9 @@ private:
 #endif
 
 public:
+#ifdef NSFWZIP_PLANNER
+  NPlan::CompareSource *Compare = NULL;
+#endif
   CProgressDialog *ProgressDialog;
 
 #ifndef Z7_SFX

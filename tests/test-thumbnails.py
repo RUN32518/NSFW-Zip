@@ -241,9 +241,75 @@ def exercise(name, args):
 
 if len(sys.argv)>1:
     # Disposable build replaces only the external application handoff.
+    isolation.preview_engine(sys.argv[1])
     shutil.copy2(sys.argv[1],APP/'NSFW-Zip.exe')
     exercise('double-click.zip',['-p'+secret,'-mem=AES256'])
     sys.exit(0)
+
+def adjacent():
+    global proc
+    folder=OUT/'neighbours'
+    folder.mkdir()
+    paths=[folder/f'作品 {n}.zip' for n in (1,2,10)]
+    for i,path in enumerate(paths):
+        with zipfile.ZipFile(path,'w') as z:
+            z.write(OUT/f'{i}.bmp','image.bmp')
+    (folder/'作品 3.txt').write_text('skip')
+    (folder/'作品 4.zip').mkdir()
+    raw=paths[-1].read_bytes()
+    for i,part in enumerate((raw[:128],raw[128:]),1):
+        (folder/f'作品 6.zip.00{i}').write_bytes(part)
+    with profile_key() as k:
+        winreg.SetValueEx(k,'ThumbnailSize',0,4,128)
+    proc=subprocess.Popen([APP/'NSFW-Zip.exe',paths[0]],cwd=OUT)
+    main=None
+    try:
+        main=wait(lambda:next((w for w in windows(proc.pid) if str(paths[0]) in label(w)),None))
+        time.sleep(.2)
+        large=ctl(main,6383)
+        view=ctl(user.GetParent(large),'SysListView32')
+        send(ctl(main,6382),245,0,None)
+        def go(command,target):
+            user.PostMessageW(main,273,command,0)
+            wait(lambda:target in label(main))
+            time.sleep(.11)
+        go(741,paths[0].name)
+        go(742,paths[1].name)
+        assert user.GetWindowLongW(view,-16)&3==1
+        paths[0].rename(folder/'released').rename(paths[0])
+        send(large,245,0,None)
+        def image(index):
+            assert user.GetWindowLongW(view,-16)&3==0
+            wait(lambda:capture(view)[index]>600)
+            values=capture(view)
+            assert max(v for i,v in enumerate(values) if i!=index)<80,values
+            return send(view,0x1033,0,None) # LVM_GETITEMSPACING
+        spacing=image(1)
+        go(742,'作品 6.zip.001')
+        assert image(2)==spacing
+        go(742,paths[2].name)
+        for i in (1,2):
+            v=folder/f'作品 6.zip.00{i}'
+            v.rename(folder/'released').rename(v)
+        go(742,paths[2].name)
+        assert image(2)==spacing
+        for cmd in [741,741,741,742,741]:
+            user.PostMessageW(main,273,cmd,0)
+        wait(lambda:paths[0].name in label(main))
+        time.sleep(.35)
+        assert image(0)==spacing
+        paths[1].rename(folder/'released').rename(paths[1])
+        print('PASS adjacent order, boundaries, split, rapid switching, old handles and image pixels',flush=True)
+    finally:
+        if main:user.PostMessageW(main,16,0,0)
+        try:proc.wait(3)
+        finally:
+            if proc.poll() is None:proc.kill();proc.wait()
+        assert proc.returncode==0
+
+adjacent()
+with profile_key() as k:
+    winreg.SetValueEx(k,'ThumbnailSize',0,4,64)
 
 for case, args in [('plain.zip',[]),('pages.zip',[]),('orientation.zip',[]),('secure.zip',['-p'+secret,'-mem=AES256']),
                    ('classic.zip',['-p'+secret,'-mem=ZipCrypto']),('solid.7z',['-p'+secret,'-ms=on']),

@@ -1,5 +1,7 @@
 #include "StdAfx.h"
 #pragma warning(push,3)
+#include <commctrl.h>
+#include <map>
 #include <string>
 #include <vector>
 #include <algorithm>
@@ -51,6 +53,10 @@ static const Code codes[]={
  {932,L"日语 Shift-JIS (932)",L"Japanese Shift-JIS (932)"},{949,L"韩语 (949)",L"Korean (949)"},
  {54936,L"GB18030",L"GB18030"},{51932,L"EUC-JP",L"EUC-JP"},{437,L"CP437",L"CP437"},
  {1252,L"Windows-1252",L"Windows-1252"},{1251,L"Windows-1251",L"Windows-1251"}};
+bool ValidCP(UInt32 cp) {
+  for (auto &c:codes) if (cp==c.cp) return cp<=1 || IsValidCodePage(cp);
+  return false;
+}
 void FillCP(HWND box,bool password,UInt32 cp) {
   SendMessageW(box,CB_RESETCONTENT,0,0);
   int selected=0;
@@ -101,39 +107,112 @@ static int Score(UINT cp) {
   return total;
 }
 static UINT guess;
+static std::map<wstring,UINT> overrides;
+static UINT batchCP=UINT_MAX;
+void BeginEncodingBatch() {
+  overrides.clear();
+  batchCP=UINT_MAX;
+}
+void ClearSamples() {
+  samples.clear();
+  guess=0;
+}
+void CaptureSamples(AStringVector &names,UInt32 &automatic) {
+  for (const auto &s:samples) names.Add(AString(s.c_str()));
+  automatic=guess;
+  ClearSamples();
+}
+static wstring Cell(unsigned i,UINT cp) {
+  wstring t=Decode(samples[i],cp?cp:guess);
+  return t.empty()?Tr(L"[无法解码]",L"[Invalid sequence]"):t;
+}
+static void ShowName(HWND h,int row) {
+  if (row<0 || (size_t)row>=samples.size()) return;
+  SetDlgItemTextW(h,110,Cell((unsigned)row,SelectedCP(GetDlgItem(h,IDC_FILE_CP))).c_str());
+}
+static const UINT pages[]={0,65001,936,932,950};
 static INT_PTR CALLBACK Preview(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
-  const HWND box=GetDlgItem(h,IDC_FILE_CP);
+  const HWND box=GetDlgItem(h,IDC_FILE_CP),grid=GetDlgItem(h,IDC_CP_GRID);
   if (msg==WM_INITDIALOG) {
-    SetWindowTextW(h,Tr(L"NSFW-Zip - 文件名编码预览",L"NSFW-Zip - Filename encoding preview"));
+    SetWindowTextW(h,Tr(L"NSFW-Zip - 文件名编码对照预览",L"NSFW-Zip - Compare filename encodings"));
     FillCP(box,false,(UINT)lp);
     SetDlgItemTextW(h,IDOK,Tr(L"确定",L"OK")); SetDlgItemTextW(h,IDCANCEL,Tr(L"取消",L"Cancel"));
-  } else if (msg==WM_COMMAND) {
-    if (LOWORD(wp)==IDOK) {EndDialog(h,(INT_PTR)SelectedCP(box)+1);return TRUE;}
-    if (LOWORD(wp)==IDCANCEL) {EndDialog(h,0);return TRUE;}
-    if (LOWORD(wp)!=IDC_FILE_CP||HIWORD(wp)!=CBN_SELCHANGE) return FALSE;
-  } else return FALSE;
-  UINT cp=SelectedCP(box); if (!cp) cp=guess;
-  wstring preview;
-  for (auto &s:samples) {
-    wstring t=Decode(s,cp);
-    preview+=(t.empty()?Tr(L"无法解码",L"Invalid sequence"):t)+wstring(L"\r\n");
-    if (preview.size()>4000) break;
+    SetDlgItemTextW(h,IDC_CP_SINGLE,Tr(L"仅对此压缩包生效",L"This archive only"));
+    SetDlgItemTextW(h,IDC_CP_BATCH,Tr(L"对本次批量解压生效",L"This extraction batch"));
+    CheckRadioButton(h,IDC_CP_SINGLE,IDC_CP_BATCH,IDC_CP_SINGLE);
+    if (!batch) ShowWindow(GetDlgItem(h,IDC_CP_BATCH),SW_HIDE);
+    SetDlgItemTextW(h,IDT_ARCHIVE,samples.empty()?Tr(L"没有需要解码的文件名样本。",L"No legacy filenames to decode."):archive.Ptr());
+    wstring automatic=Tr(L"自动检测",L"Auto");
+    if (guess) automatic+=L" ("+std::to_wstring(guess)+L")";
+    const wchar_t *headers[]={automatic.c_str(),L"UTF-8",L"GBK",Tr(L"日语 CP932",L"CP932"),L"Big5"};
+    ListView_SetExtendedListViewStyle(grid,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
+    RECT r;
+    GetClientRect(grid,&r);
+    for (int col=0;col<5;++col) {
+      LVCOLUMNW c={};
+      c.mask=LVCF_TEXT|LVCF_WIDTH;
+      c.pszText=const_cast<wchar_t *>(headers[col]);
+      c.cx=(r.right-GetSystemMetrics(SM_CXVSCROLL)-2)/5;
+      ListView_InsertColumn(grid,col,&c);
+      for (int i=0;i<(int)samples.size();++i) {
+        wstring t=Cell((unsigned)i,pages[col]);
+        LVITEMW it={};
+        it.mask=LVIF_TEXT; it.iItem=i; it.iSubItem=col; it.pszText=&t[0];
+        if (col) ListView_SetItem(grid,&it);
+        else ListView_InsertItem(grid,&it);
+      }
+    }
+    if (!samples.empty()) {
+      ListView_SetItemState(grid,0,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
+      ShowName(h,0);
+    }
+    return TRUE;
   }
-  SetDlgItemTextW(h,110,preview.c_str());
-  return TRUE;
+  if (msg==WM_NOTIFY && ((NMHDR *)lp)->idFrom==IDC_CP_GRID && ((NMHDR *)lp)->code==LVN_COLUMNCLICK) {
+    const unsigned column=(unsigned)((NMLISTVIEW *)lp)->iSubItem;
+    if (column<Z7_ARRAY_SIZE(pages)) {
+      FillCP(box,false,pages[column]);
+      ShowName(h,ListView_GetNextItem(grid,-1,LVNI_FOCUSED));
+    }
+  }
+  if (msg==WM_NOTIFY && ((NMHDR *)lp)->idFrom==IDC_CP_GRID && ((NMHDR *)lp)->code==LVN_ITEMCHANGED) {
+    const NMLISTVIEW &event=*(NMLISTVIEW *)lp;
+    if (event.uNewState&LVIS_SELECTED) ShowName(h,event.iItem);
+  }
+  if (msg==WM_COMMAND) {
+    if (LOWORD(wp)==IDOK) {
+      const UINT cp=SelectedCP(box);
+      if (batch) {
+        if (IsDlgButtonChecked(h,IDC_CP_BATCH)) batchCP=cp;
+        else overrides[archive.Ptr()]=cp;
+      }
+      EndDialog(h,(INT_PTR)cp+1);return TRUE;
+    }
+    if (LOWORD(wp)==IDCANCEL) {EndDialog(h,0);return TRUE;}
+    if (LOWORD(wp)==IDC_FILE_CP && HIWORD(wp)==CBN_SELCHANGE)
+      ShowName(h,ListView_GetNextItem(grid,-1,LVNI_FOCUSED));
+  }
+  return FALSE;
 }
 static UINT ShowPreview(HWND owner,UINT current) {
   auto r=DialogBoxParamW(GetModuleHandleW(NULL),MAKEINTRESOURCEW(IDD_CP_PREVIEW),owner,Preview,current);
   return r<=0?UINT_MAX:(UINT)(r-1);
 }
-UInt32 ChooseCP(HWND owner,UInt32 current) {
+UInt32 ChooseCP(HWND owner,UInt32 current,const AStringVector *names,UInt32 automatic,const UString &path) {
   HMENU m=CreatePopupMenu();
   for (int i=0;i<7;++i) AppendMenuW(m,MF_STRING|(current==codes[i].cp?MF_CHECKED:0),i+1,Tr(codes[i].zh,codes[i].en));
-  AppendMenuW(m,MF_STRING,8,Tr(L"其他编码...",L"Other encodings..."));
+  AppendMenuW(m,MF_STRING,8,Tr(L"对照预览及其他编码...",L"Compare and other encodings..."));
   POINT pt;GetCursorPos(&pt);
   int cmd=TrackPopupMenu(m,TPM_RETURNCMD,pt.x,pt.y,0,owner,NULL);
   DestroyMenu(m);
-  return cmd==8?ShowPreview(owner,current):(cmd?codes[cmd-1].cp:UINT_MAX);
+  if (cmd!=8) return cmd?codes[cmd-1].cp:UINT_MAX;
+  samples.clear();
+  if (names) FOR_VECTOR(i,*names) samples.emplace_back((*names)[i].Ptr());
+  guess=automatic;
+  archive=path;
+  UINT result=ShowPreview(owner,current);
+  ClearSamples();
+  return result;
 }
 
 // A background archive must never run the interactive detection dialog
@@ -162,6 +241,12 @@ extern "C" __declspec(dllexport) UINT WINAPI NZCodePage(const char *const *names
   }
   guess=0;
   UINT cp=fileCP;
+  bool decided=cp!=0;
+  if (batch && !menuPreview) {
+    auto it=overrides.find(archive.Ptr());
+    UINT request=it==overrides.end()?batchCP:it->second;
+    if (request!=UINT_MAX) { cp=request; decided=true; }
+  }
   if (!samples.empty()) {
     int best=INT_MIN,second=INT_MIN;
     for (auto &code:codes) {
@@ -171,7 +256,7 @@ extern "C" __declspec(dllexport) UINT WINAPI NZCodePage(const char *const *names
       else if (score>second) second=score;
     }
     if (!cp) cp=guess;
-    if (!menuPreview && !fileCP && cp!=65001 && best-second<=8*(int)samples.size() && Read(L"PreviewUncertain")) {
+    if (!menuPreview && !decided && cp!=65001 && best-second<=8*(int)samples.size() && Read(L"PreviewUncertain")) {
       UINT chosen=ShowPreview(NULL,cp);
       if (chosen==UINT_MAX) return UINT_MAX;
       if (chosen) cp=chosen;

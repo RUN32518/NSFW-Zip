@@ -893,16 +893,26 @@ void CPanel::SetListViewMode(UInt32 index)
 {
   if (index >= 4)
     return;
-  if (index!=0) StopThumbnails(true);
-  _listViewMode = index;
-  const LONG_PTR oldStyle = _listView.GetStyle();
   const DWORD newStyle = kStyles[index];
+  // Win10 repeatedly asks for labels when laying out large icons. Small
+  // icons and list view need the real labels to measure column widths.
+  CDisableNotify freeze(*this);
+  if (newStyle == LVS_SMALLICON || newStyle == LVS_LIST)
+  {
+    freeze.Restore();
+    StopThumbnails(true);
+  }
+  // For the details/thumbnail toggle, swap image lists in report mode
+  // to avoid two additional icon layouts. Leave the rows and focus intact.
+  _listViewMode = index;
+  if (newStyle == LVS_ICON) StartThumbnails();
+  const LONG_PTR oldStyle = _listView.GetStyle();
 
   // DWORD tickCount1 = GetTickCount();
   if ((oldStyle & LVS_TYPEMASK) != (LONG_PTR)newStyle)
     _listView.SetStyle((oldStyle & ~(LONG_PTR)(DWORD)LVS_TYPEMASK) | (LONG_PTR)newStyle);
+  if (newStyle == LVS_REPORT) StopThumbnails(true);
   for (HWND view : _views) if (view) ::InvalidateRect(view,NULL,TRUE);
-  StartThumbnails();
   // RefreshListCtrlSaveFocused();
   /*
   DWORD tickCount2 = GetTickCount();
@@ -1032,14 +1042,15 @@ void CPanel::GetFilePaths(const CRecordVector<UInt32> &operatedIndices, UStringV
 void CPanel::EncodingMenu()
 {
   const bool opened = _parentFolders.Size()==1 && !_parentFolders.Front().IsVirtual;
-  const UInt32 cp=NDesk::ChooseCP(GetParent(),opened ? _parentFolders.Front().Encoding :
-      (NextEncoding==(UInt32)-1 ? NDesk::Read(L"FileCP") : NextEncoding));
+  const CFolderLink *link=opened ? &_parentFolders.Front() : NULL;
+  const UInt32 cp=NDesk::ChooseCP(GetParent(),link ? link->Encoding :
+      (NextEncoding==(UInt32)-1 ? NDesk::Read(L"FileCP") : NextEncoding),
+      link ? &link->NameSamples : NULL,link ? link->AutomaticEncoding : 0,
+      link ? fs2us(link->FilePath) : UString());
   if (cp==(UInt32)-1) return;
   NextEncoding=cp;
   if (!opened) return;
-  const UString path=fs2us(_parentFolders.Front().FilePath);
-  CloseOpenFolders();
-  BindToPathAndRefresh(path);
+  SwitchArchive(0);
 }
 
 void CPanel::ExtractArchives()

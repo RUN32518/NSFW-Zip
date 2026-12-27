@@ -27,15 +27,67 @@
 
 #include "resource.h"
 #include "Desktop.h"
+#include "ArchiveKeys.h"
 #include "../Common/ArchivePreview.h"
 #include <commdlg.h>
 
 using namespace NWindows;
 
+class CTransferPage: public NControl::CPropertyPage
+{
+public:
+  bool applied=false;
+  bool OnInit() Z7_override
+  {
+    using NDesk::Tr;
+    SetItemText(IDT_TRANSFER,Tr(
+        L"可在安装版和便携版之间迁移已保存的右键菜单、解压、编码、预览、图像查看器、缩略图和相邻包快捷键设置。请先应用其他页面的更改。\r\n\r\n密码库、历史记录、文件关联和外壳注册不受影响。",
+        L"Transfer saved menu, extraction, encoding, preview, viewer, thumbnail and archive shortcut settings between editions. Apply other changes first.\r\n\r\nPasswords, history, associations and shell registration are excluded."));
+    SetItemText(IDB_EXPORT_SETTINGS,Tr(L"导出设置...",L"Export settings..."));
+    SetItemText(IDB_IMPORT_SETTINGS,Tr(L"导入设置...",L"Import settings..."));
+    SetItemText(IDB_RESET_SETTINGS,Tr(L"恢复默认设置",L"Restore defaults"));
+    return CPropertyPage::OnInit();
+  }
+  bool OnButtonClicked(unsigned id,HWND button) Z7_override
+  {
+    if (id<IDB_EXPORT_SETTINGS || id>IDB_RESET_SETTINGS)
+      return CPropertyPage::OnButtonClicked(id,button);
+    const int applyButton=0x3021; // ID_APPLY_NOW in the native property sheet
+    if (::IsWindowEnabled(::GetDlgItem(GetParent(),applyButton))) {
+      MessageBoxW(*this,NDesk::Tr(L"请先应用其他页面的更改。",L"Apply changes on other pages first."),L"NSFW-Zip",MB_ICONINFORMATION);
+      return true;
+    }
+    if (NDesk::TransferSettings(*this,id)) {
+      applied=true;
+      // Do not let already initialised pages overwrite the new profile.
+      ::PostMessage(GetParent(),PSM_PRESSBUTTON,PSBTN_CANCEL,0);
+    }
+    return true;
+  }
+};
+
 class CPreviewPage: public NControl::CPropertyPage
 {
   bool ready=false;
   bool viewerChanged=false;
+  void EnableKeys() {
+    const BOOL on=IsButtonCheckedBool(IDC_ARCHIVE_KEYS);
+    for (int id=IDC_ARCHIVE_DUAL;id<=IDK_NEXT;id++) ::EnableWindow(GetItem(id),on);
+  }
+  void SetKey(int id,WORD key) {
+    if (LOBYTE(key)>=VK_PRIOR && LOBYTE(key)<=VK_DOWN) key|=HOTKEYF_EXT<<8;
+    ::SendMessageW(GetItem(id),HKM_SETHOTKEY,key,0);
+  }
+  WORD Key(int id) {
+    return (WORD)(::SendMessageW(GetItem(id),HKM_GETHOTKEY,0,0)&0xf7ff);
+  }
+  void SetKeys(const NDesk::ArchiveKeys &keys) {
+    CheckButton(IDC_ARCHIVE_KEYS,keys.enabled);
+    CheckButton(IDC_ARCHIVE_DUAL,keys.dual);
+    SetKey(IDK_PREVIOUS,keys.previous);
+    SetKey(IDK_NEXT,keys.next);
+    EnableKeys();
+  }
   void EnablePath()
   {
     const bool on=IsButtonCheckedBool(IDC_VIEW_OTHER);
@@ -60,11 +112,27 @@ class CPreviewPage: public NControl::CPropertyPage
     CheckButton(UseHoneyview()?IDC_VIEW_OTHER:IDC_VIEW_SYSTEM,true);
     SetItemText(IDE_VIEW_PATH,IsHoneyview(path)?path:FindHoneyview());
     EnablePath();
+    SetItemText(IDT_ARCHIVE_KEYS,Tr(L"相邻压缩包",L"Adjacent archives"));
+    SetItemText(IDC_ARCHIVE_KEYS,Tr(L"启用切换相邻压缩包的快捷键",L"Enable archive navigation shortcuts"));
+    SetItemText(IDC_ARCHIVE_DUAL,Tr(L"双面板模式下也启用",L"Also enable in two-panel mode"));
+    SetItemText(IDT_PREVIOUS_KEY,Tr(L"上一个压缩包",L"Previous archive"));
+    SetItemText(IDT_NEXT_KEY,Tr(L"下一个压缩包",L"Next archive"));
+    SetItemText(IDB_DEFAULT_KEYS,Tr(L"恢复默认",L"Defaults"));
+    SetItemText(IDT_KEYS_HINT,Tr(L"在框内按下组合键，按 Backspace 清空。双面板启用后，默认的 Alt + ↑ 将替代同步目录操作。",
+        L"Press a shortcut or Backspace to clear it. In two panels, the default Alt+Up replaces folder synchronization."));
+    SetKeys(archiveKeys);
     ready=true;
     return CPropertyPage::OnInit();
   }
   bool OnCommand(unsigned code,unsigned id,LPARAM param) Z7_override
   {
+    if (ready && code==BN_CLICKED && (id==IDC_ARCHIVE_KEYS || id==IDC_ARCHIVE_DUAL || id==IDB_DEFAULT_KEYS)) {
+      if (id==IDB_DEFAULT_KEYS) SetKeys(NDesk::ArchiveKeys());
+      else EnableKeys();
+      Changed();
+      return true;
+    }
+    if (ready && code==EN_CHANGE && (id==IDK_PREVIOUS || id==IDK_NEXT)) Changed();
     if (ready && id==IDB_VIEW_PATH && code==BN_CLICKED) {
       wchar_t path[MAX_PATH]={};
       OPENFILENAMEW of={};
@@ -86,6 +154,19 @@ class CPreviewPage: public NControl::CPropertyPage
   LONG OnApply() Z7_override
   {
     using namespace NDesk;
+    ArchiveKeys keys;
+    keys.enabled=IsButtonCheckedBool(IDC_ARCHIVE_KEYS);
+    keys.dual=IsButtonCheckedBool(IDC_ARCHIVE_DUAL);
+    keys.previous=Key(IDK_PREVIOUS);
+    keys.next=Key(IDK_NEXT);
+    const bool same=keys.previous && keys.previous==keys.next;
+    if (same || !keys.Allowed(keys.previous) || !keys.Allowed(keys.next)) {
+      MessageBoxW(*this,same?Tr(L"两个快捷键不能相同。",L"Choose different shortcuts."):
+          Tr(L"此快捷键已被占用或不受支持。请使用其他组合键，例如 Alt + PgUp。",
+             L"Shortcut reserved or unsupported. Try another combination, such as Alt+PgUp."),
+          L"NSFW-Zip",MB_ICONWARNING);
+      return PSNRET_INVALID_NOCHANGEPAGE;
+    }
     const bool custom=IsButtonCheckedBool(IDC_VIEW_OTHER);
     UString path;
     GetItemText(IDE_VIEW_PATH,path);
@@ -101,10 +182,11 @@ class CPreviewPage: public NControl::CPropertyPage
     }
     if ((viewerChanged && ((custom && !SaveViewerPath(path)) || !Save(L"UseHoneyview",custom))) ||
         !Save(L"MenuPreviewLimit",limit) ||
-        !Save(L"MenuPreviewTree",IsButtonCheckedBool(IDC_TREE_PREVIEW))) {
+        !Save(L"MenuPreviewTree",IsButtonCheckedBool(IDC_TREE_PREVIEW)) || !keys.Save()) {
       MessageBoxW(*this,Tr(L"无法保存预览设置。",L"Could not save preview settings."),L"NSFW-Zip",MB_ICONERROR);
       return PSNRET_INVALID_NOCHANGEPAGE;
     }
+    archiveKeys=keys;
     viewerChanged=false;
     return PSNRET_NOERROR;
   }
@@ -164,6 +246,7 @@ void OptionsDialog(HWND hwndOwner, HINSTANCE /* hInstance */)
   CLangPage langPage;
   CDesktopPage encoding, passwords;
   CPreviewPage preview;
+  CTransferPage transfer;
 
   CObjectVector<NControl::CPageInfo> pages;
   BIG_DIALOG_SIZE(200, 200);
@@ -174,9 +257,9 @@ void OptionsDialog(HWND hwndOwner, HINSTANCE /* hInstance */)
       SIZED_DIALOG(IDD_FOLDERS),
       SIZED_DIALOG(IDD_EDIT),
       SIZED_DIALOG(IDD_SETTINGS),
-      SIZED_DIALOG(IDD_LANG), IDD_DESKTOP, IDD_PASSWORD_OPTIONS, IDD_PREVIEW_OPTIONS };
+      SIZED_DIALOG(IDD_LANG), IDD_DESKTOP, IDD_PASSWORD_OPTIONS, IDD_PREVIEW_OPTIONS, IDD_TRANSFER };
 
-  NControl::CPropertyPage *pagePointers[] = { &systemPage, &menuPage, &foldersPage, &editPage, &settingsPage, &langPage, &encoding, &passwords, &preview };
+  NControl::CPropertyPage *pagePointers[] = { &systemPage, &menuPage, &foldersPage, &editPage, &settingsPage, &langPage, &encoding, &passwords, &preview, &transfer };
   
   for (unsigned i = 0; i < Z7_ARRAY_SIZE(pageIDs); i++)
   {
@@ -186,6 +269,7 @@ void OptionsDialog(HWND hwndOwner, HINSTANCE /* hInstance */)
     LangString_OnlyFromLangFile(page.ID, page.Title);
     #endif
     page.Page = pagePointers[i];
+    if (page.ID==IDD_TRANSFER) page.Title=NDesk::Tr(L"设置迁移",L"Transfer");
     if (page.ID==IDD_MENU) page.Title=NDesk::Tr(L"右键菜单",L"Context Menu");
     if (page.ID==IDD_DESKTOP) page.Title=NDesk::Tr(L"编码",L"Encoding");
     if (page.ID==IDD_PREVIEW_OPTIONS) page.Title=NDesk::Tr(L"预览",L"Preview");
@@ -194,7 +278,11 @@ void OptionsDialog(HWND hwndOwner, HINSTANCE /* hInstance */)
 
   const INT_PTR res = NControl::MyPropertySheet(pages, hwndOwner, UString("NSFW-Zip ") + LangString(IDS_OPTIONS));
   
-  if (res != -1 && res != 0)
+  NDesk::archiveKeys.Load();
+  if (transfer.applied)
+    for (unsigned i=0;i<kNumPanelsMax;++i) g_App.Panels[i].ReloadThumbnailSize();
+
+  if (transfer.applied || (res != -1 && res != 0))
   {
     if (langPage.LangWasChanged)
     {

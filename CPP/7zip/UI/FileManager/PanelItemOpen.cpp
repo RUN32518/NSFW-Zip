@@ -461,7 +461,7 @@ HRESULT CPanel::OpenAsArc(IInStream *inStream,
     const CTempFileInfo &tempFileInfo,
     const UString &virtualFilePath,
     const UString &arcFormat,
-    COpenResult &openRes)
+    COpenResult &openRes,bool replace)
 {
   openRes.Encrypted = false;
   CFolderLink folderLink;
@@ -484,6 +484,7 @@ HRESULT CPanel::OpenAsArc(IInStream *inStream,
   NDesk::fileCP=NextEncoding==(UInt32)-1 ? NDesk::Read(L"FileCP") : NextEncoding;
   NDesk::passwordCP=NDesk::Read(L"PasswordCP");
   NDesk::detected=0;
+  NDesk::ClearSamples();
   NextEncoding=(UInt32)-1;
 
   CFfpOpen ffp;
@@ -508,11 +509,18 @@ HRESULT CPanel::OpenAsArc(IInStream *inStream,
 
   RINOK(res)
  
+  NDesk::CaptureSamples(folderLink.NameSamples,folderLink.AutomaticEncoding);
   folderLink.Password = ffp.Password;
   folderLink.Encoding = NDesk::fileCP ? NDesk::fileCP : NDesk::detected;
   folderLink.UsePassword = ffp.Encrypted;
 
-  if (_folder)
+  if (replace)
+  {
+    // The candidate owns a separate stream. Commit only after a successful open.
+    CloseOpenFolders();
+    folderLink.ParentFolderPath = fs2us(tempFileInfo.FolderPath);
+  }
+  else if (_folder)
     folderLink.ParentFolderPath = GetFolderPath(_folder);
   else
     folderLink.ParentFolderPath = _currentFolderPrefix;

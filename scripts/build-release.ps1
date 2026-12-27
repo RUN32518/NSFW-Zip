@@ -1,6 +1,6 @@
 # Windows 10 x64. Uses clean application snapshots, never the user's run directory.
 [CmdletBinding()]
-param([switch]$Lab, [switch]$ReuseBuild, [ValidatePattern('^[a-f0-9]{32}$')][string]$LabId, [switch]$BinaryOnly)
+param([switch]$Lab, [switch]$ReuseBuild, [ValidatePattern('^[a-f0-9]{32}$')][string]$LabId, [switch]$BinaryOnly, [string]$PreviousSetup)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $versionHeader=Get-Content "$root\C\NsfwZip.h" -Raw
@@ -39,7 +39,10 @@ $nsis="$work\nsis-3.13"
 $utf8=[Text.UTF8Encoding]::new($true)
 $files=@('NSFW-Zip.exe','NSFW-ZipG.exe','NSFW-ZipShell.dll','7z.dll','7z.exe','7-zip.chm','Lang\zh-cn.txt','Lang\en.ttt','License.txt','copying.txt','unRarLicense.txt')
 foreach ($flavor in 'desktop','portable') {
-    $build=(Get-ChildItem "$root\build\$flavor-*" -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName
+    $build=(Get-ChildItem "$root\build\$flavor-*" -Directory |
+        Where-Object { $_.Name -match "^$flavor-\d{8}-\d{6}-\d{3}$" } |
+        Sort-Object Name -Descending | Select-Object -First 1).FullName
+    if (!$build) { throw "No $flavor build snapshot" }
     $hashes=Import-Csv "$build\SHA256.csv"
     $dest="$work\$flavor"
     New-Item -ItemType Directory -Path "$dest\Lang" | Out-Null
@@ -79,6 +82,15 @@ if ($Lab) { $opts+="/DLAB=$token" }
 # Check the preprocessed code, including MUI macros, before creating any package.
 $expanded = & "$nsis\Bin\makensis.exe" @opts /PPO "$root\packaging\NSFW-Zip.nsi"
 if ($LASTEXITCODE) { throw 'Could not inspect the installer script' }
+function Assert-LabSetup([string[]]$Lines) {
+    if (!($Lines -match "NSFWZip-Test-$token") -or
+        ($Lines -match '^\s*(Reboot|ExecShell)\b') -or
+        ($Lines -match '^\s*(WriteReg\S+|DeleteReg\S+)\s+(HKLM|HKCR)\b') -or
+        (($Lines -match '^\s*(WriteReg\S+|DeleteReg\S+)\s+HKCU\b') -notmatch "NSFWZip-Test-$token")) {
+        throw 'Lab setup has an unisolated registry, restart or launch action'
+    }
+}
+if ($Lab) { Assert-LabSetup $expanded }
 $expectedReboots = if ($Lab) { 0 } else { 1 }
 if (@($expanded -match '^\s*Reboot\s*(?:;.*)?$').Count -ne $expectedReboots) {
     throw 'Unexpected reboot command in setup'
@@ -95,6 +107,33 @@ if ($LASTEXITCODE -or !($listing -match '^Path = NSFW-Zip\.exe$') -or
 $portable="$artifacts\$base-x64-Portable.zip"
 [IO.Compression.ZipFile]::CreateFromDirectory("$work\portable",$portable)
 Write-Host "Formats $($exts.Count)"
+if ($PreviousSetup) {
+    # The 1.2.0 and 1.3.0 setup recipes share the same destinations. Wrap
+    # the verified prior files in a second LAB wizard. Never run the release EXE.
+    if (!$Lab -or $ver -ne '1.3.0' -or (Get-FileHash -LiteralPath $PreviousSetup).Hash -ne
+        '066F18A18A76D57198D25C4E303240C98D2B68CBCF03C9AA13C8FD2728D84175') {
+        throw 'Expected the original 1.2.0 setup for the 1.3.0 upgrade lab'
+    }
+    $old="$work\previous"
+    & "$work\desktop\7z.exe" x -y "-o$old" $PreviousSetup '-x!$PLUGINSDIR' '-x!Uninstall.exe' | Out-Null
+    if ($LASTEXITCODE) { throw 'Could not unpack previous setup' }
+    # NSIS stores the replacement DLL under a temporary variable name.
+    $dll=@(Get-ChildItem -LiteralPath $old -File | Where-Object Name -Match '^\$_\d+_$')
+    if ($dll.Count -ne 1) { throw 'Unexpected prior shell payload' }
+    Rename-Item -LiteralPath $dll[0].FullName -NewName 'NSFW-ZipShell.dll'
+    foreach ($name in 'NSFW-Zip.exe','NSFW-ZipG.exe','NSFW-ZipShell.dll') {
+        if ((Get-Item -LiteralPath "$old\$name").VersionInfo.ProductVersion -ne '1.2.0') { throw "Unexpected previous $name" }
+    }
+    $oldOpts=@($opts | Where-Object { $_ -notmatch '^/D(VER|OUTPUT|PAYLOAD)=' })
+    $oldOpts+=@('/DVER=1.2.0',"/DOUTPUT=$work\previous-setup.exe","/DPAYLOAD=$old")
+    $oldScript=& "$nsis\Bin\makensis.exe" @oldOpts /PPO "$root\packaging\NSFW-Zip.nsi"
+    if ($LASTEXITCODE -or ($oldScript -match '^\s*Reboot\b') -or !($oldScript -match "NSFWZip-Test-$token")) {
+        throw 'Previous wizard is not isolated'
+    }
+    Assert-LabSetup $oldScript
+    & "$nsis\Bin\makensis.exe" @oldOpts "$root\packaging\NSFW-Zip.nsi"
+    if ($LASTEXITCODE) { throw 'Previous lab build failed' }
+}
 if ($Lab) { [IO.File]::WriteAllText("$work\LAB",$token) }
 if (!$Lab) {
     if (!$BinaryOnly) {

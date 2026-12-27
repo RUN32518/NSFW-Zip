@@ -1388,7 +1388,12 @@ HRESULT CArchiveExtractCallback::CheckExistFile(FString &fullProcessedPath, bool
     }
 #endif
     if (_overwriteMode == NExtract::NOverwriteMode::kSkip)
+    {
+#ifdef NSFWZIP_PLANNER
+      ConflictSkipped=true;
+#endif
       return S_OK;
+    }
     
     if (_overwriteMode == NExtract::NOverwriteMode::kAsk)
     {
@@ -1402,12 +1407,20 @@ HRESULT CArchiveExtractCallback::CheckExistFile(FString &fullProcessedPath, bool
       FiTime_To_FILETIME(fileInfo.MTime, ft1);
 
       Int32 overwriteResult;
+#ifdef NSFWZIP_PLANNER
+      Compare.index=_index;
+      Compare.member=_item.Path;
+#endif
       RINOK(_extractCallback2->AskOverwrite(
           fs2us(realFullProcessedPath), &ft1, &fileInfo.Size, _item.Path,
           _fi.MTime.Def ? &_fi.MTime.FT : NULL,
           _curSize_Defined ? &_curSize : NULL,
           &overwriteResult))
           
+#ifdef NSFWZIP_PLANNER
+      if (overwriteResult == NOverwriteAnswer::kNo || overwriteResult == NOverwriteAnswer::kNoToAll)
+        ConflictSkipped=true;
+#endif
       switch (overwriteResult)
       {
         case NOverwriteAnswer::kCancel:
@@ -3114,7 +3127,11 @@ Z7_COM7F_IMF(CArchiveExtractCallback::SetOperationResult(Int32 opRes))
       if (!path.IsPrefixedBy_NoCase(TrackRoot)) MultipleOutputs=true;
       else if (path.Len()>TrackRoot.Len()) {
         const int end=path.Find(WCHAR_PATH_SEPARATOR,TrackRoot.Len());
-        if (end<0 && !_item.IsDir) MultipleOutputs=true;
+        if (end<0 && !_item.IsDir) {
+          if (SingleFolder.IsEmpty() && SingleFile.IsEmpty()) SingleFile=path;
+          else MultipleOutputs=true;
+        }
+        else if (!SingleFile.IsEmpty()) MultipleOutputs=true;
         else {
           UString dir=end<0?path:path.Left((unsigned)end);
           if (SingleFolder.IsEmpty()) SingleFolder=dir;

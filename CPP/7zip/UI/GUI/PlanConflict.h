@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include "Inspect.h"
 #include "../FileManager/LangUtils.h"
 
 namespace NPlan {
@@ -22,8 +23,9 @@ struct Conflict
   Info existing, incoming;
   bool folder = false;
   bool mismatch = false;
+  CompareSource *compare = NULL;
   Action choice = Cancel;
   int scope = 0;
-  void Show();
+  void Show(HWND owner);
 };
 }

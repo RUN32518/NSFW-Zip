@@ -1,4 +1,4 @@
-"""Stage 4, Windows x64 only. Run in a test account with an empty password vault."""
+"""Stage 4, Windows x64 only. Use a fresh portable vault."""
 import runpy
 import secrets
 import zlib
@@ -6,7 +6,7 @@ globals().update({k:v for k,v in runpy.run_path(str(__import__("pathlib").Path(_
 sys.path.insert(0,str(ROOT/"build/fixtures-lib"))
 import pyzipper
 import py7zr
-vault=config/"Passwords.dat" if isolated else Path(os.environ["LOCALAPPDATA"])/"NSFW-Zip/Passwords.dat"
+vault=config/"Passwords.dat"
 gui=APP/"NSFW-ZipG.exe"
 password="  中文！"+secrets.token_hex(6)+" "
 other="テスト"+secrets.token_hex(6)
@@ -316,7 +316,7 @@ def suite(key):
     exercise("encrypted-split",[first],[(other,None)],["data.txt"])
 
 if __name__=="__main__":
-    if vault.exists(): raise RuntimeError("Use a test account with no existing vault")
+    if vault.exists(): raise RuntimeError("Expected an empty private vault")
     key=profile_key()
     ex=winreg.CreateKey(key,"Extraction")
     fm=winreg.CreateKey(key,"FM")

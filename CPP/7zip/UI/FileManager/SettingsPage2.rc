@@ -31,8 +31,9 @@ BEGIN
   MY_CONTROL_CHECKBOX ("Automatically remove system metadata files and folders",
       IDX_SETTINGS_CLEAN_METADATA, m, 180, xc)
   MY_CONTROL_CHECKBOX ("Open the output folder after successful extraction", 6360, m, 194, xc)
-  LTEXT "When source deletion is requested:", 6361, m, 216, xc, 8
-  COMBOBOX 6362, m, 228, xc, 55, MY_COMBO
+  MY_CONTROL_CHECKBOX ("Play a sound when all tasks finish", IDX_SETTINGS_BATCH_SOUND, m, 208, xc)
+  LTEXT "When source deletion is requested:", 6361, m, 230, xc, 8
+  COMBOBOX 6362, m, 242, xc, 55, MY_COMBO
 
   // LTEXT     "Memory usage for Compressing:", IDT_COMPRESS_MEMORY, m, 140, xc, 8
   // COMBOBOX  IDC_SETTINGS_MEM, m , 152, g1xs, yc - 152, MY_COMBO

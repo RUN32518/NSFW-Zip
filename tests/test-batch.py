@@ -1,13 +1,10 @@
-"""Windows integration tests for phase 5. Run scripts/test-batch.ps1 in a test account.
-Only synthetic inputs under build/ are deleted. Close NSFW-Zip before testing.
-The real shell extension and file associations are never registered here.
-"""
+"""Synthetic batch tests in a disposable profile. Run scripts/test-batch.ps1."""
 import runpy,os,threading
 from pathlib import Path
 globals().update({k:v for k,v in runpy.run_path(str(Path(__file__).with_name("test-credentials.py"))).items() if not k.startswith('__')})
 g=APP/'NSFW-ZipG.exe'
-probe=ROOT/'build'/('shell-layout-portable.exe' if isolated else 'shell-layout.exe')
-menu_title='NSFW-Zip Portable' if isolated else 'NSFW-Zip'
+probe=ROOT/'build'/'shell-layout-portable.exe'
+menu_title='NSFW-Zip Portable'
 shell=APP/'NSFW-ZipShell.dll'
 key=profile_key()
 fm=winreg.CreateKey(key,'FM')
@@ -39,7 +36,7 @@ def start():
     switch("CleanMetadata",1)
     switch("PermanentDelete",1)
 def reset():
-    restore(key,prev,'MenuLayout1 OpenOutput PermanentDelete FileCP PreviewUncertain PasswordCP CleanMetadata Lang'.split())
+    restore(key,prev,'MenuLayout1 BatchSound OpenOutput PermanentDelete FileCP PreviewUncertain PasswordCP CleanMetadata Lang'.split())
     restore(fm,saved,'PanelPath0 PanelPath1 FolderHistory Position ListMode Panels FolderShortcuts FlatViewArc0 FlatViewArc1 ShowDots ShowRealFileIcons FullRow ShowGrid SingleClick AlternativeSelection ShowSystemMenu'.split())
     restore(ex,hist,"PathHistory SplitDest ExtractMode OverwriteMode ShowPassword Security ElimDup".split())
 
@@ -193,6 +190,8 @@ def settings():
         time.sleep(.1)
         v=page(sheet,6360)
         assert send(get(v,6360),240,0,None)==0 and send(get(v,6362),0x147,0,None)==0
+        assert send(get(v,2511),240,0,None)==0
+        send(get(v,2511),245,0,None)
         send(get(v,6360),245,0,None)
         send(get(v,6362),0x14e,1,None)
         send(v,273,6362+65536,get(v,6362))
@@ -200,6 +199,8 @@ def settings():
         finish(p,main,sheet,False)
         raise
     finish(p,main,sheet,True)
+    assert snapshot(key)['BatchSound'][0]==1
+    switch('BatchSound',0)
     assert snapshot(key)['OpenOutput'][0]==snapshot(key)['PermanentDelete'][0]==1
     switch('OpenOutput',0)
     print('Association selection, output and deletion defaults PASS',flush=True)
@@ -415,6 +416,7 @@ def password_and_dialog():
         try:
             w=wait_for(p.pid,lambda w:get(w,6366))
             assert bool(user.IsWindowEnabled(get(w,6366)))!=partial
+            assert bool(user.IsWindowEnabled(get(w,6600)))!=partial
             assert not send(get(w,6366),240,0,None) and send(get(w,104),0x147,0,None)==0
             mode_name=c.create_unicode_buffer(256)
             send(get(w,104),0x148,1,mode_name)
@@ -504,6 +506,323 @@ def integration():
     print("T37/38 object filtering, English labels and FM parameters PASS")
 
 
+def board_ready(p, previous=None):
+    return wait_for(p.pid,lambda h:h!=previous and get(h,6500) and
+        '关闭' in label(get(h,2)) and user.IsWindowVisible(get(h,6504)))
+
+
+def selection(view):
+    result=[]
+    i=-1
+    while True:
+        i=send(view,0x100c,i,2)
+        if i<0:return result
+        result.append(i)
+
+
+def select_row(view,index,mods=0):
+    # Derive row pitch from the actual control to include system DPI and font.
+    header=send(view,0x101f,0,None)
+    rect=(c.c_long*4)()
+    user.GetWindowRect(header,c.byref(rect))
+    top=rect[3]-rect[1]
+    user.GetClientRect(view,c.byref(rect))
+    pitch=(rect[3]-top)/(send(view,0x1028,0,None)+.5)
+    pos=20|int(top+(index+.5)*pitch)<<16
+    user.PostMessageW(view,0x201,1|mods,pos)
+    user.PostMessageW(view,0x202,mods,pos)
+    time.sleep(.06)
+
+
+def check_popup(p,w,enabled):
+    view=get(w,6504)
+    user.PostMessageW(w,0x7b,view,-1)
+    def is_menu(h):
+        cls=c.create_unicode_buffer(64)
+        user.GetClassNameW(h,cls,len(cls))
+        return cls.value=='#32768'
+    popup=wait_for(p.pid,is_menu)
+    try:
+        menu=send(popup,0x1e1,0,None)
+        assert menu and user.GetMenuItemCount(menu)==9
+        actual={i for i in range(6510,6517) if user.GetMenuState(menu,i,0)&3==0}
+        assert enabled==actual,(enabled,actual)
+    finally:
+        user.PostMessageW(w,0x1f,0,0)
+        time.sleep(.08)
+
+
+def frozen(w):
+    time.sleep(.35)
+    values=lambda:tuple(label(get(w,i)) for i in (120,121,123))
+    before=values()
+    time.sleep(1.25)
+    assert values()==before,(before,values())
+
+
+def switch_prompt(owner,dialog):
+    # Interactive check only. Activate a test window and return via Windows'
+    # last active popup. Never send mouse or keyboard input to the shell.
+    user.CreateWindowExW.restype=c.c_void_p
+    cover=user.CreateWindowExW(0,'STATIC','Test switch',0x80000000,-9000,-9000,100,100,None,None,None,None)
+    assert cover
+    this=c.windll.kernel32.GetCurrentThreadId()
+    tid=user.GetWindowThreadProcessId(dialog,None)
+    def order():
+        result=[]
+        @enum
+        def collect(h,_):
+            if h in (cover,dialog,owner):result.append(h)
+            return 1
+        user.EnumWindows(collect,0)
+        return result
+    def activate(expected):
+        # SetActiveWindow alone can leave another application in the foreground.
+        # Confirm a real switch before judging the relative order of the windows.
+        if not user.SetForegroundWindow(expected[0]):
+            raise AssertionError('Windows declined the foreground switch')
+        end=time.monotonic()+.7
+        while time.monotonic()<end:
+            if user.GetForegroundWindow()==expected[0] and order()==expected:
+                return
+            time.sleep(.01)
+        raise AssertionError(('foreground',user.GetForegroundWindow(),'order',order(),'expected',expected))
+    try:
+        assert user.AttachThreadInput(this,tid,True)
+        try:
+            user.ShowWindow(cover,5)
+            for _ in range(2):
+                activate([cover,dialog,owner])
+                assert user.GetLastActivePopup(owner)==dialog
+                activate([dialog,owner,cover])
+                assert user.IsWindowVisible(owner) and not user.IsIconic(owner)
+        finally:
+            user.AttachThreadInput(this,tid,False)
+    finally:
+        user.DestroyWindow(cover)
+
+def prompt_windows():
+    # Exercise the actual DialogBox owner and taskbar styles, including errors
+    # posted before the progress window's first normal paint.
+    def owner_of(h):
+        owner=user.GetWindow(h,4) # GW_OWNER
+        assert owner and get(owner,446) and user.IsWindowVisible(owner)
+        assert not user.IsWindowEnabled(owner) and not user.IsIconic(owner)
+        assert user.GetWindowLongW(owner,-20)&0x40000 # WS_EX_APPWINDOW
+        assert not user.GetWindowLongW(owner,-20)&8 # WS_EX_TOPMOST
+        assert not user.GetWindowLongW(h,-20)&8
+        assert user.GetWindowThreadProcessId(owner,None)==user.GetWindowThreadProcessId(h,None)
+        assert user.GetLastActivePopup(owner)==h
+        if '--switch' in sys.argv:
+            switch_prompt(owner,h)
+        return owner
+    d=fixture('prompts')
+    src=d/'sample.zip'
+    target=d/'item.txt'
+    writezip(src,[('item.txt','new')])
+    target.write_text('old')
+    for mode,control in (('--auto',6241),('--rename-merge',6241),('--here',440)):
+        if mode=='--rename-merge':(d/'sample').mkdir()
+        p=subprocess.Popen([g,mode,src],cwd=d)
+        try:
+            dlg=wait_for(p.pid,lambda h:get(h,control))
+            owner_of(dlg)
+            if mode=='--auto':
+                put(get(dlg,6248),'invalid?')
+                click(dlg,6247)
+                warning=wait_for(p.pid,lambda h:get(h,65535) and get(h,20))
+                owner_of(warning)
+                assert "名称无效" in label(get(warning,65535))
+                user.PostMessageW(warning,16,0,0)
+                dlg=wait_for(p.pid,lambda h:get(h,control))
+                owner_of(dlg)
+            user.PostMessageW(dlg,16,0,0)
+            assert p.wait(4)!=0 and target.read_text()=='old'
+        finally:
+            if p.poll() is None:p.kill();p.wait()
+    folder=d/'vpatch'
+    folder.mkdir()
+    archive=d/'VsyncPatch.zip'
+    writezip(archive,[('vpatch/inside.txt','new')])
+    p=subprocess.Popen([g,'--auto',archive],cwd=d)
+    try:
+        dlg=wait_for(p.pid,lambda h:get(h,6241))
+        assert label(get(dlg,6241)).endswith('vpatch')
+        owner_of(dlg)
+        user.PostMessageW(dlg,16,0,0)
+        assert p.wait(4)!=0 and not any(folder.iterdir())
+    finally:
+        if p.poll() is None:p.kill();p.wait()
+    bad=d/'z.zip'
+    bad.write_bytes(b'not a zip')
+    p=subprocess.Popen([g,'--auto',bad],cwd=d)
+    try:
+        msg=wait_for(p.pid,lambda h:get(h,65535) and get(h,20))
+        progress=owner_of(msg)
+        user.PostMessageW(msg,16,0,0)
+        wait_for(p.pid,lambda h:h==progress and user.IsWindowEnabled(h))
+        user.PostMessageW(progress,16,0,0)
+        assert p.wait(4)!=0
+        bad.rename(d/'closed.zip').rename(bad)
+    finally:
+        if p.poll() is None:p.kill();p.wait()
+    # Minimize during actual work. A failed second archive should restore
+    # the batch result without forcing successful jobs into the foreground.
+    large=d/'many.zip'
+    writezip(large,[(f'{i}.tmp','test') for i in range(3000)])
+    p=subprocess.Popen([g,'--here',large,bad],cwd=d)
+    try:
+        w=wait_for(p.pid,lambda h:get(h,6500))
+        user.ShowWindowAsync(w,6)
+        wait_for(p.pid,lambda h:h==w and user.IsIconic(h))
+        w=board_ready(p)
+        assert not user.IsIconic(w) and '失败 1' in label(get(w,6501))
+        user.PostMessageW(w,16,0,0)
+        assert p.wait(4)!=0
+        large.rename(d/'released.zip')
+    finally:
+        if p.poll() is None:p.kill();p.wait()
+    for item in d.glob('*.tmp'):item.unlink()
+    print('PASS owned non-topmost conflicts, invalid rename, errors, taskbar visibility, close and unlock',flush=True)
+
+
+def nonbatch_progress():
+    d=fixture('nonbatch')
+    a=d/'a.zip'
+    b=d/'b.zip'
+    writezip(a,[('a.txt','first')])
+    writezip(b,[('b.txt','last')])
+    for args in (['--here',a],['t','*.zip'],['h','-scrcSHA256',a,b]):
+        p=subprocess.Popen([g,*args],cwd=d)
+        report=False
+        end=time.monotonic()+8
+        try:
+            while p.poll() is None:
+                time.sleep(.025)
+                assert time.monotonic()<end,(args,[label(w) for w in windows(p.pid)])
+                for w in windows(p.pid):
+                    assert not get(w,6500) and not get(w,6504),args
+                    if not user.IsWindowEnabled(w):continue
+                    if args[0]=='t' and get(w,65535) and get(w,2):
+                        message=label(get(w,65535))
+                        assert '未发现错误' in message and sum(line.endswith(' 2') for line in message.splitlines())==2,message
+                        report=True
+                        user.PostMessageW(w,16,0,0)
+                    if args[0]=='h' and get(w,100) and send(get(w,100),0x1004,0,None)>=3:
+                        report=True
+                        user.PostMessageW(w,16,0,0)
+            assert p.returncode==0 and (args[0]=='--here' or report),args
+        finally:
+            if p.poll() is None:p.kill();p.wait()
+    assert (d/'a.txt').read_text()=='first' and not (d/'b.txt').exists()
+    print('PASS single extraction, archive test and hash results without batch controls',flush=True)
+
+
+def batch_progress():
+    d=fixture('progress')
+    small=d/'a.zip'
+    large=d/'b.zip'
+    writezip(small,[('small.txt','ok')])
+    writezip(large,[(f'{i:05d}.txt',b'abc'*20) for i in range(14000)])
+    p=subprocess.Popen([g,'--here',small,large],cwd=d)
+    try:
+        w=wait_for(p.pid,lambda h:get(h,6500))
+        send(get(w,6500),245,0,None)
+        wait_for(p.pid,lambda h:h==w and '/s' in label(get(h,123)) and 'b.zip' in label(get(h,6503)))
+        cur=label(get(w,6503))
+        assert '本轮' in cur and '当前包' in cur and cur.count('%')==2,cur
+        eta=label(get(w,121))
+        assert eta.count(':')==2 and '-' not in eta,eta
+        send(get(w,446),245,0,None)
+        frozen(w)
+        counts=label(get(w,6501))
+        for _ in range(2):
+            send(get(w,6508),245,0,None)
+            assert label(get(w,6501))==counts
+        send(get(w,446),245,0,None)
+        final=board_ready(p)
+        assert '完成 2/2' in label(get(final,6501)) and '100%' in label(get(final,6503))
+        assert label(get(final,121))=='00:00:00'
+        user.PostMessageW(final,16,0,0)
+        assert p.wait(4)==0 and len(list(d.glob('*.txt')))==14001
+    finally:
+        if p.poll() is None:p.kill();p.wait()
+    for item in d.glob('*.txt'):item.unlink()
+    print('PASS round/current progress, speed, ETA, pause, resume, filter',flush=True)
+
+
+def selective_retry():
+    d=fixture('selective')
+    files=[d/(s+'.zip') for s in ('A','B','C','D','E')]
+    writezip(files[0],[('first.txt','ok')])
+    for i in (1,3):files[i].write_bytes(b'invalid')
+    make('locked-C','secret.txt',pw=password.encode()).rename(files[2])
+    writezip(files[4],[('existing.txt','new')])
+    existing=d/'existing.txt'
+    existing.write_text('old')
+    p=subprocess.Popen([g,'--auto',*files],cwd=d)
+    try:
+        pw=wait_for(p.pid,lambda h:get(h,6311))
+        assert label(get(pw,6310))=="全部应用"
+        progress=wait_for(p.pid,lambda h:get(h,6500))
+        frozen(progress)
+        assert '当前包' in label(get(progress,6503)),label(get(progress,6503))
+        click(pw,6311)
+        conflict=wait_for(p.pid,lambda h:get(h,6245))
+        frozen(progress)
+        click(conflict,6245)
+        w=board_ready(p)
+        msg=label(get(w,6501))
+        assert all(t in msg for t in ('完成 1/5','失败 2','跳过 2')) and '删除失败' not in msg,msg
+        view=get(w,6504)
+        assert selection(view)==[1]
+        assert not user.GetWindowLongW(view,-16)&4 # LVS_SINGLESEL
+        check_popup(p,w,{6510,6512,6514,6515,6516})
+        select_row(view,0)
+        assert selection(view)==[0],selection(view)
+        check_popup(p,w,{6510,6511,6512,6513,6516})
+        select_row(view,1,4)  # Shift
+        assert selection(view)==[0,1],selection(view)
+        select_row(view,3,8)  # Ctrl
+        assert selection(view)==[0,1,3],selection(view)
+        send(get(w,6508),245,0,None)
+        assert selection(view)==[0,2],selection(view)
+        send(get(w,6508),245,0,None)
+        assert selection(view)==[1,3],selection(view)
+        check_popup(p,w,{6512,6514,6515,6516})
+        for i in (1,3):writezip(files[i],[(str(i)+'.txt','fixed')])
+        writezip(files[0],[('never.txt','no')])
+        click(w,6515)
+        w=board_ready(p,w)
+        msg=label(get(w,6501))
+        assert '完成 3/5' in msg and '跳过 2' in msg,msg
+        assert not (d/'never.txt').exists() and all((d/(str(i)+'.txt')).exists() for i in (1,3))
+        click(w,6516)
+        pw=wait_for(p.pid,lambda h:get(h,6311))
+        assert label(get(pw,6310))=="全部应用"
+        progress=wait_for(p.pid,lambda h:get(h,6500))
+        time.sleep(.3)
+        assert label(get(progress,120))=='00:00:00'
+        assert label(get(progress,123))=='—'
+        choose(pw,6307,65001)
+        put(get(pw,120),password)
+        click(pw)
+        w=board_ready(p,w)
+        msg=label(get(w,6501))
+        assert '完成 4/5' in msg and '跳过 1' in msg,msg
+        assert (d/'secret.txt').is_file() and existing.read_text()=='old'
+        check_popup(p,w,{6510,6512,6514,6515})
+        existing.unlink()
+        click(w,6505)
+        w=board_ready(p,w)
+        assert '完成 5/5' in label(get(w,6501))
+        user.PostMessageW(w,16,0,0)
+        assert p.wait(4)==0 and existing.read_text()=='new'
+    finally:
+        if p.poll() is None:p.kill();p.wait()
+    print('PASS selection, popup, filtered retry, password-only retry and modal waits',flush=True)
+
+
 def batch_board():
     d=fixture('board')
     good=d/'A-good.zip'
@@ -591,6 +910,7 @@ def batch_removal():
                     if not user.IsWindowVisible(get(w,6504)): continue
                     summary=label(get(w,6501))
                     assert '完成 2/2' in summary and '失败 0' in summary,summary
+                    assert '删除失败 1' in summary,summary
                     assert filtered and send(get(w,6504),0x1004,0,None)==1
                     send(get(w,6508),245,0,None)
                     assert send(get(w,6504),0x1004,0,None)==2
@@ -607,9 +927,94 @@ def batch_removal():
     print('PASS single row per volume group, deletion-only failure excludes retry',flush=True)
 
 
+def task_actions(log):
+    switch('OpenOutput',0)
+    switch('PermanentDelete',1)
+    switch('BatchSound',1)
+    def lines():
+        return log.read_text('utf-16le').splitlines() if log.exists() else []
+    d=fixture('hundred')
+    paths=[d/(('hold-back-' if i<3 else 'ok-')+str(i)+'.zip') for i in range(100)]
+    for z in paths:writezip(z,[(z.stem+'.bin','ok')])
+    p=subprocess.Popen([g,'--here',*paths,'--delete'],cwd=d)
+    try:
+        w=board_ready(p)
+        msg=label(get(w,6501))
+        assert all(s in msg for s in ('完成 100/100','失败 0','跳过 0','删除失败 3')),msg
+        send(get(w,6508),245,0,None)
+        assert send(get(w,6504),0x1004,0,None)==3
+        assert not user.IsWindowEnabled(get(w,6505))
+        assert set(d.glob('*.zip'))==set(paths[:3]) and len(list(d.glob('*.bin')))==100
+        assert lines()==['sound']
+        user.PostMessageW(w,16,0,0)
+        p.wait(4)
+    finally:
+        if p.poll() is None:p.kill();p.wait()
+    log.unlink()
+    for mode,common in (('--here',False),('--auto',True),('--rename',False)):
+        d=fixture('task-paths'+mode)
+        dest=d/'out' if common else d
+        dest.mkdir(exist_ok=True)
+        single=d/'a.zip'
+        grouped=d/'b.zip'
+        invalid=d/'c.zip'
+        writezip(single,[('one.txt','abc')])
+        writezip(grouped,[('old/sub/image.jpg','ok')])
+        invalid.write_bytes(b'broken')
+        if common:(dest/'one.txt').write_text('keep')
+        p=subprocess.Popen([g,mode,single,grouped,invalid]+(['--output',dest] if common else []),cwd=d)
+        try:
+            if common:
+                dialog=wait_for(p.pid,lambda h:get(h,6246))
+                click(dialog,6246)
+            w=board_ready(p)
+            view=get(w,6504)
+            assert lines()==['sound']
+            send(w,273,6514,None)
+            assert len(lines())>1
+            log.unlink()
+            for i,src,target in ((0,single,dest/('one (1).txt' if common else 'one.txt')),
+                                 (1,grouped,dest/('b' if mode=='--rename' else 'old'))):
+                select_row(view,i)
+                for cmd in range(6510,6514):send(w,273,cmd,None)
+                assert target.exists(),target
+                expected=[src.parent,target.parent if target.is_file() else target,src,target]
+                assert list(map(Path,lines()))==expected,(mode,lines(),expected)
+                log.unlink()
+            writezip(invalid,[('final.txt','ok')])
+            click(w,6505)
+            w=board_ready(p,w)
+            assert lines()==['sound']
+            user.PostMessageW(w,16,0,0)
+            assert p.wait(4)==0
+            log.unlink()
+        finally:
+            if p.poll() is None:p.kill();p.wait()
+    d=fixture('cancel-no-sound')
+    z=d/'a.zip'
+    writezip(z,[('existing','data')])
+    (d/'existing').write_text('keep')
+    other=d/'b.zip'
+    writezip(other,[('pending','data')])
+    p=subprocess.Popen([g,'--auto',z,other],cwd=d)
+    try:
+        click(wait_for(p.pid,lambda h:get(h,6241)),2)
+        deadline=time.monotonic()+5
+        while p.poll() is None and time.monotonic()<deadline:
+            for h in windows(p.pid):
+                if get(h,2) and '关闭' in label(get(h,2)):user.PostMessageW(h,16,0,0)
+            time.sleep(.05)
+        assert p.poll() is not None and not lines() and (d/'existing').read_text()=='keep'
+    finally:
+        if p.poll() is None:p.kill();p.wait()
+    switch('BatchSound',0)
+    print('PASS removal count, source/output/error actions, completion and cancellation sound calls',flush=True)
+
+
 def faults():
     log=OUT/'open.log'
     os.environ['NSFW_TEST_LOG']=str(log)
+    task_actions(log)
     d=fixture('partial_failure')
     vols=split(d)
     messages=execute(['--here',*vols,'--delete'],False)
@@ -651,6 +1056,12 @@ if __name__=="__main__":
         if sys.argv[1:]==["--faults"]:
             faults()
         else:
+            prompt_windows()
+            if '--switch' in sys.argv:sys.exit(0)
+            nonbatch_progress()
+            batch_progress()
+            selective_retry()
+            if '--board' in sys.argv:sys.exit(0)
             batch_board()
             batch_removal()
             outputs()

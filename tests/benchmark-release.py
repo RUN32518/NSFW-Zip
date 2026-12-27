@@ -1,5 +1,6 @@
 """Windows 10 x64. Compare matching desktop GUIs and validate every output."""
 import ctypes as c
+import isolation
 import hashlib
 import json
 import locale
@@ -19,8 +20,8 @@ import psutil
 work = Path(tempfile.mkdtemp(prefix="performance-", dir=ROOT / "build"))
 print(work, flush=True)
 programs = {
-    '7-Zip 26.06': ROOT / 'dist/7zip-26.06-x64/7zG.exe',
-    'NSFW-Zip': ROOT / 'dist/NSFW-Zip-x64/NSFW-ZipG.exe',
+    '7-Zip 26.06': isolation.upstream(work/'upstream')/'7zG.exe',
+    'NSFW-Zip Portable': isolation.copy_portable(work/'app')/'NSFW-ZipG.exe',
 }
 report = {"system": platform.platform(), "locale": locale.getlocale(),
           "python": sys.version, "zip": "zipfile DEFLATE 1, ASCII names, unencrypted",
@@ -102,6 +103,9 @@ def sample(name, archives, count, length):
         (work / "report.json").write_text(json.dumps(report, indent=2), encoding="utf8")
 
 
-sample("large", 1, 1, 512 * 1024**2)
-sample("small", 1, 20000, 1024)
-sample("batch", 300, 4, 16384)
+if sys.argv[1:] == ['--smoke']:
+    sample("smoke", 1, 2, 1024)
+else:
+    sample("large", 1, 1, 512 * 1024**2)
+    sample("small", 1, 20000, 1024)
+    sample("batch", 300, 4, 16384)

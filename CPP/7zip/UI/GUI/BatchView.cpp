@@ -5,6 +5,7 @@
 #include <vector>
 #include <map>
 #include <mutex>
+#include <deque>
 #include <shellapi.h>
 #include <shlwapi.h>
 #include "../../../Windows/Clipboard.h"
@@ -18,12 +19,25 @@ using NDesk::Tr;
 using NWindows::NSynchronization::CCriticalSectionLock;
 enum Status { Waiting, Running, Done, Failed, Skipped, Kept, Merged };
 enum { ToggleId=6500, SummaryId, BarId, CurrentId, ListId, RetryId, FolderId, CopyId, FilterId, CountId };
+enum { SourceDirId=6510, OutputDirId, SourcePathId, OutputPathId, ReasonId, SelectedId, PasswordId };
+struct SamplePoint { UInt64 ms, bytes; };
 struct Row {
-  wstring path, reason;
+  wstring path, reason, output;
+  bool passwordSkip=false, singleFile=false;
   UInt64 bytes=0;
   Status status=Waiting;
   bool included=true;
 };
+static bool Retryable(const Row &r) { return r.status==Failed || r.status==Skipped; }
+static wstring Parent(const wstring &path) {
+  const size_t sep=path.rfind(L'\\');
+  return sep==wstring::npos ? wstring() : path.substr(0,sep+1);
+}
+static bool Directory(const wstring &path) {
+  if (path.empty()) return false;
+  const DWORD attr=GetFileAttributesW(path.c_str());
+  return attr!=INVALID_FILE_ATTRIBUTES && (attr&FILE_ATTRIBUTE_DIRECTORY)!=0;
+}
 static bool Problem(Status status) {
   return status==Failed || status==Skipped || status==Kept;
 }
@@ -57,7 +71,18 @@ struct Board::State {
   int active=-1;
   UInt64 start=0;
   bool dirty=true, remove=false;
+  DWORD tick=GetTickCount();
+  UInt64 elapsed=0;
+  unsigned waits=0;
+  void Advance() {
+    const DWORD now=GetTickCount();
+    if (!waits) elapsed+=now-tick;
+    tick=now;
+  }
   // UI snapshot
+  deque<SamplePoint> samples;
+  vector<bool> retryMask;
+  bool sounded=false;
   vector<Row> rows;
   // Keep the original input index stable across filtering and volume merges.
   vector<unsigned> visible;
@@ -71,13 +96,32 @@ struct Board::State {
   void Place();
   void Expand(bool show);
   void Update();
-  int Selected() const {
-    int pos=ListView_GetNextItem(list,-1,LVNI_SELECTED);
-    return pos>=0 && pos<(int)visible.size()?(int)visible[pos]:-1;
+  vector<unsigned> Selection() const {
+    vector<unsigned> ids;
+    for (int i=ListView_GetNextItem(list,-1,LVNI_SELECTED);
+         i>=0 && i<(int)visible.size();i=ListView_GetNextItem(list,i,LVNI_SELECTED))
+      ids.push_back(visible[i]);
+    return ids;
+  }
+  void EnableFolder() const { EnableWindow(folder,ListView_GetSelectedCount(list)==1); }
+  bool RetryMask(unsigned command, const vector<unsigned> &ids, vector<bool> &mask) const {
+    if (!finished || !canRetry) return false;
+    mask.assign(rows.size(),false);
+    bool found=false;
+    if (command==SelectedId) {
+      for (unsigned i:ids) if (Retryable(rows[i])) { mask[i]=true; found=true; }
+    } else {
+      for (unsigned i=0;i<rows.size();++i)
+        if (Retryable(rows[i]) && (command!=PasswordId || rows[i].passwordSkip)) {
+          mask[i]=true; found=true;
+        }
+    }
+    return found;
   }
   wstring Describe(const Row &r) const {
     wstring text=r.path+L"\r\n"+Label(r.status);
     if (remove) text+=wstring(L"  ")+Removal(r.status);
+    if (!r.output.empty()) text+=wstring(L"\r\n")+Tr(L"目标  ",L"Output  ")+r.output;
     if (!r.reason.empty()) text+=L"\r\n"+r.reason;
     return text;
   }
@@ -87,13 +131,16 @@ Board::~Board() { delete s; }
 bool Board::Init(const UStringVector &paths,bool remove) {
   s->remove=remove;
   map<wstring,unsigned> names;
-  FOR_VECTOR(i,paths) names[Key(paths[i])]=i;
   s->jobs.resize(paths.Size());
   unsigned count=0;
   FOR_VECTOR(i,paths) {
     Row &r=s->jobs[i];
     r.path=paths[i].Ptr();
     const UString leader=Leader(paths[i]);
+    // Most batches have no continuation volumes and need no path index.
+    if (!leader.IsEmpty() && names.empty()) {
+      FOR_VECTOR(j,paths) names[Key(paths[j])]=j;
+    }
     if (!leader.IsEmpty() && names.count(Key(leader))) r.status=Merged;
     else ++count;
   }
@@ -107,6 +154,7 @@ bool Board::Included(unsigned i,UInt64 *size) {
 }
 void Board::Merge(unsigned i) {
   lock_guard<mutex> l(s->guard);
+  if (!s->jobs[i].included) return;
   s->jobs[i].status=Merged;
   s->dirty=true;
 }
@@ -118,11 +166,19 @@ void Board::Start(unsigned i,UInt64 start,UInt64 size) {
   s->jobs[i].status=Running;
   s->dirty=true;
 }
-void Board::Record(unsigned i,bool ok,bool skipped,bool retained,const UString &reason) {
+void Board::Record(unsigned i,const Task &task,const UString &reason) {
   lock_guard<mutex> l(s->guard);
   Row &r=s->jobs[i];
-  r.status=skipped?Skipped:!ok?Failed:retained?Kept:Done;
+  r.status=task.skipped?Skipped:!task.ok?Failed:task.retained?Kept:Done;
+  r.passwordSkip=task.passwordSkip;
+  r.output=task.output.Ptr();
+  r.singleFile=task.singleFile;
+  while (r.output.size()>3 && r.output.back()==L'\\') r.output.pop_back();
   r.reason=reason.Ptr();
+  if (r.passwordSkip)
+    r.reason=wstring(Tr(L"已跳过密码输入",L"Password prompt skipped"))+L"\r\n"+r.reason;
+  else if (task.skipped && r.reason.empty())
+    r.reason=Tr(L"已跳过重名项目",L"Skipped an existing item");
   if (r.status==Failed && r.reason.empty())
     r.reason=Tr(L"解压未完成，请检查冲突或已跳过的文件。",L"Incomplete extraction. Check conflicts or skipped files.");
   s->active=-1;
@@ -146,16 +202,61 @@ Task::~Task() {
       }
     }
     reason.Trim();
-    board->Record(index,ok,skipped,retained,reason);
+    board->Record(index,*this,reason);
   } catch (...) {} // never mask an extraction error during stack unwinding
+}
+void Board::Wait(bool enter) {
+  lock_guard<mutex> l(s->guard);
+  s->Advance();
+  if (enter) ++s->waits;
+  else if (s->waits) --s->waits;
+}
+
+// Use active time only. The extraction engine reports compressed input bytes.
+// Keep a trailing five-second window, resetting if a password retry rewinds it.
+UInt64 Board::Sample(UInt64 completed,UInt64 &speed) {
+  lock_guard<mutex> l(s->guard);
+  s->Advance();
+  speed=0;
+  auto &q=s->samples;
+  if (completed==(UInt64)-1) { q.clear(); return s->elapsed; }
+  if (q.empty()) q.push_back({0,0});
+  if (completed<q.back().bytes) {
+    q.clear();
+    q.push_back({s->elapsed,completed});
+  }
+  if (!s->waits && s->elapsed!=q.back().ms)
+    q.push_back({s->elapsed,completed});
+  while (q.size()>2 && q.back().ms-q[1].ms>=5000) q.pop_front();
+  const UInt64 span=q.back().ms-q.front().ms;
+  if (span>=500) speed=(UInt64)((double)(q.back().bytes-q.front().bytes)*1000.0/(double)span);
+  return s->elapsed;
+}
+void Board::Completed() {
+  if (s->sounded) return;
+  for (const Row &r:s->jobs) if (r.status==Waiting || r.status==Running) return;
+  s->sounded=true;
+  if (NDesk::Read(L"BatchSound")) MessageBeep(MB_OK);
 }
 void Board::PrepareRetry() {
   // The previous worker has joined. Keep original indices for volume lookup
   // and protection against overwriting another selected archive.
-  for (Row &r:s->jobs) {
-    r.included=r.status==Failed || r.status==Skipped;
-    if (r.included) { r.status=Waiting; r.reason.clear(); }
+  for (unsigned i=0;i<s->jobs.size();++i) {
+    Row &r=s->jobs[i];
+    r.included=s->retryMask[i] && Retryable(r);
+    if (r.included) {
+      r.status=Waiting;
+      r.reason.clear();
+      r.output.clear();
+      r.singleFile=r.passwordSkip=false;
+    }
   }
+  s->retryMask.clear();
+  s->tick=GetTickCount();
+  s->elapsed=0;
+  s->waits=0;
+  s->samples.clear();
+  s->sounded=false;
   s->visible.clear();
   s->wnd=s->list=NULL;
   s->expanded=s->finished=false;
@@ -185,7 +286,7 @@ void Board::Attach(HWND parent,HWND anchor,int unit) {
       Tr(L"仅显示失败和跳过项",L"Show only failed and skipped tasks"));
   SendMessageW(v.filter,BM_SETCHECK,v.problemsOnly?BST_CHECKED:BST_UNCHECKED,0);
   v.countLabel=add(CountId,L"STATIC",SS_RIGHT|SS_CENTERIMAGE|SS_NOPREFIX);
-  v.list=add(ListId,WC_LISTVIEWW,LVS_REPORT|LVS_OWNERDATA|LVS_SHOWSELALWAYS|LVS_SINGLESEL|LVS_NOSORTHEADER|WS_BORDER|WS_TABSTOP);
+  v.list=add(ListId,WC_LISTVIEWW,LVS_REPORT|LVS_OWNERDATA|LVS_SHOWSELALWAYS|LVS_NOSORTHEADER|WS_BORDER|WS_TABSTOP);
   v.retry=add(RetryId,L"BUTTON",WS_TABSTOP,Tr(L"重试失败和跳过项",L"Retry failed / skipped"));
   v.folder=add(FolderId,L"BUTTON",WS_TABSTOP,Tr(L"打开所在文件夹",L"Open folder"));
   v.copy=add(CopyId,L"BUTTON",WS_TABSTOP,Tr(L"复制失败列表",L"Copy failures"));
@@ -247,17 +348,28 @@ void Board::State::Expand(bool show) {
 }
 void Board::State::Update() {
   unsigned done=0,failed=0,skipped=0,waiting=0,kept=0;
-  const int selected=Selected();
-  int first=-1, target=-1;
+  const vector<unsigned> selected=Selection();
+  const int focus=ListView_GetNextItem(list,-1,LVNI_FOCUSED);
+  const int mark=ListView_GetSelectionMark(list);
+  const auto original=[&](int i) { return i>=0 && i<(int)visible.size()?(int)visible[i]:-1; };
+  const int oldFocus=original(focus),oldMark=original(mark);
+  vector<int> positions;
+  int first=-1,newFocus=-1,newMark=-1;
+  size_t next=0;
   unsigned total=0;
-  visible.clear();
+  vector<unsigned> oldVisible;
+  oldVisible.swap(visible);
+  visible.reserve(rows.size());
   for (unsigned i=0;i<rows.size();++i) {
     const Row &r=rows[i];
     if (r.status==Merged) continue;
     ++total;
     if (first<0 && Problem(r.status)) first=(int)visible.size();
     if (!problemsOnly || Problem(r.status)) {
-      if (selected==(int)i) target=(int)visible.size();
+      while (next<selected.size() && selected[next]<i) ++next;
+      if (next<selected.size() && selected[next]==i) positions.push_back((int)visible.size());
+      if (oldFocus==(int)i) newFocus=(int)visible.size();
+      if (oldMark==(int)i) newMark=(int)visible.size();
       visible.push_back(i);
     }
     switch (r.status) {
@@ -272,8 +384,9 @@ void Board::State::Update() {
   issues=first>=0;
   canRetry=failed+skipped!=0;
   wstring msg=Tr(L"完成 ",L"Done ")+to_wstring(done+kept)+L"/"+to_wstring(total)
-      +Tr(L"   失败 ",L"   Failed ")+to_wstring(failed)+Tr(L"   跳过 ",L"   Skipped ")+to_wstring(skipped)
-      +Tr(L"   等待 ",L"   Waiting ")+to_wstring(waiting);
+      +Tr(L"   失败 ",L"   Failed ")+to_wstring(failed)+Tr(L"   跳过 ",L"   Skipped ")+to_wstring(skipped);
+  if (!finished) msg+=wstring(Tr(L"   等待 ",L"   Waiting "))+to_wstring(waiting);
+  if (kept) msg+=wstring(Tr(L"   删除失败 ",L"   Removal failed "))+to_wstring(kept);
   SetWindowTextW(summary,msg.c_str());
   EnableWindow(copy,issues);
   EnableWindow(retry,finished && canRetry);
@@ -281,22 +394,28 @@ void Board::State::Update() {
       Tr(L"暂无失败或跳过项",L"No failed or skipped tasks"):
       Tr(L"显示 ",L"Showing ")+to_wstring(visible.size())+L" / "+to_wstring(total);
   SetWindowTextW(countLabel,shown.c_str());
-  ListView_SetItemCountEx(list,(int)visible.size(),LVSICF_NOSCROLL);
-  if (target<0 && (finished || problemsOnly)) target=first;
-  if (target!=ListView_GetNextItem(list,-1,LVNI_SELECTED)) {
-    ListView_SetItemState(list,-1,0,LVIS_SELECTED|LVIS_FOCUSED);
-    if (target>=0) {
-      ListView_SetItemState(list,target,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
-      ListView_EnsureVisible(list,target,FALSE);
-    }
+  bool reveal=false;
+  if (positions.empty() && (finished || problemsOnly) && first>=0) {
+    positions.push_back(first);
+    reveal=true;
   }
-  EnableWindow(folder,Selected()>=0);
+  if (newFocus<0 && !positions.empty()) newFocus=positions.front();
+  if (newMark<0) newMark=newFocus;
+  ListView_SetItemCountEx(list,(int)visible.size(),LVSICF_NOSCROLL);
+  if (oldVisible!=visible || reveal) {
+    ListView_SetItemState(list,-1,0,LVIS_SELECTED|LVIS_FOCUSED);
+    for (int pos:positions) ListView_SetItemState(list,pos,LVIS_SELECTED,LVIS_SELECTED);
+    if (newFocus>=0) ListView_SetItemState(list,newFocus,LVIS_FOCUSED,LVIS_FOCUSED);
+    ListView_SetSelectionMark(list,newMark);
+    if (reveal) ListView_EnsureVisible(list,first,FALSE);
+  }
+  EnableFolder();
   if (expanded) InvalidateRect(list,NULL,TRUE);
 }
 void Board::Refresh(CProgressSync &sync) {
   State &v=*s;
   bool changed;
-  UInt64 start,size=0,bytes;
+  UInt64 start,size=0,bytes,total;
   wstring path;
   {
     lock_guard<mutex> l(v.guard);
@@ -312,7 +431,7 @@ void Board::Refresh(CProgressSync &sync) {
     }
   }
   if (changed) v.Update();
-  { CCriticalSectionLock lock(sync._cs); bytes=sync._completedBytes; }
+  { CCriticalSectionLock lock(sync._cs); bytes=sync._completedBytes; total=sync._totalBytes; }
   unsigned percent=0;
   if (!path.empty() && size && bytes>start && bytes!=(UInt64)-1)
     percent=bytes-start>=size?100:(unsigned)(100.0*(double)(bytes-start)/(double)size);
@@ -321,7 +440,12 @@ void Board::Refresh(CProgressSync &sync) {
   wstring line;
   if (v.finished) line=v.issues?Tr(L"有未完成的操作，双击查看详情",L"Some operations failed. Double-click for details."):
       Tr(L"全部完成",L"All done");
-  else if (!path.empty()) line=to_wstring(percent)+L"%   "+path;
+  else if (!path.empty()) line=wstring(Tr(L"当前包  ",L"Current  "))+
+      (size ? to_wstring(percent)+L"%" : L"—")+L"   "+path;
+  const bool known=total && total!=(UInt64)-1 && bytes!=(UInt64)-1;
+  const unsigned overall=v.finished?100:!known?0:bytes>=total?100:(unsigned)(100.0*(double)bytes/(double)total);
+  line=wstring(Tr(L"本轮  ",L"Round  "))+
+      (known || v.finished?to_wstring(overall)+L"%":L"—")+L"     "+line;
   SetWindowTextW(v.current,line.c_str());
 }
 bool Board::Finish(CProgressSync &sync) {
@@ -335,6 +459,59 @@ bool Board::Finish(CProgressSync &sync) {
   v.Update();
   return v.expanded;
 }
+bool Board::ContextMenu(HWND control,LPARAM point) {
+  State &v=*s;
+  if (control!=v.list || !v.expanded) return false;
+  POINT pt={(short)LOWORD(point),(short)HIWORD(point)};
+  if (point==-1) {
+    int pos=ListView_GetNextItem(v.list,-1,LVNI_FOCUSED);
+    if (pos<0) pos=ListView_GetNextItem(v.list,-1,LVNI_SELECTED);
+    RECT r={};
+    if (pos>=0 && ListView_GetItemRect(v.list,pos,&r,LVIR_BOUNDS)) {
+      pt.x=r.left+v.unit; pt.y=r.bottom;
+    } else pt.x=pt.y=v.unit;
+    ClientToScreen(v.list,&pt);
+  } else {
+    LVHITTESTINFO hit={};
+    hit.pt=pt;
+    ScreenToClient(v.list,&hit.pt);
+    const int pos=ListView_HitTest(v.list,&hit);
+    if (pos>=0 && !ListView_GetItemState(v.list,pos,LVIS_SELECTED)) {
+      ListView_SetItemState(v.list,-1,0,LVIS_SELECTED|LVIS_FOCUSED);
+      ListView_SetItemState(v.list,pos,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
+      ListView_SetSelectionMark(v.list,pos);
+    }
+  }
+  const vector<unsigned> ids=v.Selection();
+  const Row *one=ids.size()==1?&v.rows[ids.front()]:NULL;
+  bool outputs=!ids.empty(),reasons=!ids.empty();
+  for (unsigned i:ids) {
+    if (v.rows[i].output.empty()) outputs=false;
+    if (v.rows[i].reason.empty()) reasons=false;
+  }
+  HMENU menu=CreatePopupMenu();
+  if (!menu) return true;
+  auto add=[&](UINT cmd,LPCWSTR text,bool enabled) {
+    AppendMenuW(menu,MF_STRING|(enabled?0:MF_GRAYED),cmd,text);
+  };
+  add(SourceDirId,Tr(L"打开源文件所在文件夹",L"Open source folder"),one && Directory(Parent(one->path)));
+  add(OutputDirId,Tr(L"打开解压后的文件夹",L"Open output folder"),
+      one && Directory(one->singleFile?Parent(one->output):one->output));
+  AppendMenuW(menu,MF_SEPARATOR,0,NULL);
+  add(SourcePathId,Tr(L"复制源文件路径",L"Copy source path"),!ids.empty());
+  add(OutputPathId,Tr(L"复制目标文件路径",L"Copy output path"),outputs);
+  add(ReasonId,Tr(L"复制错误信息",L"Copy error message"),reasons);
+  AppendMenuW(menu,MF_SEPARATOR,0,NULL);
+  vector<bool> mask;
+  add(SelectedId,Tr(L"重试选中的任务",L"Retry selected tasks"),v.RetryMask(SelectedId,ids,mask));
+  add(PasswordId,Tr(L"仅重试因密码跳过的任务",L"Retry password skips only"),v.RetryMask(PasswordId,ids,mask));
+  // The modal menu pumps messages. Dispatch against the current snapshot, never a stale row pointer.
+  const int cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,
+      pt.x,pt.y,0,v.wnd,NULL);
+  DestroyMenu(menu);
+  if (cmd && IsWindow(v.wnd)) SendMessageW(v.wnd,WM_COMMAND,cmd,0);
+  return true;
+}
 bool Board::Click(unsigned id) {
   State &v=*s;
   switch (id) {
@@ -343,15 +520,28 @@ bool Board::Click(unsigned id) {
       v.problemsOnly=SendMessageW(v.filter,BM_GETCHECK,0,0)==BST_CHECKED;
       v.Update();
       break;
-    case RetryId: Retry=v.finished && v.canRetry; break;
-    case FolderId: {
-      int i=v.Selected();
-      if (i>=0 && i<(int)v.rows.size()) {
-        const wstring &p=v.rows[i].path;
-        const size_t sep=p.rfind(L'\\');
-        if (sep!=wstring::npos)
-          ShellExecuteW(v.wnd,L"open",p.substr(0,sep+1).c_str(),NULL,NULL,SW_SHOWNORMAL);
+    case RetryId: case SelectedId: case PasswordId:
+      Retry=v.RetryMask(id,v.Selection(),v.retryMask);
+      break;
+    case FolderId: case SourceDirId: case OutputDirId: {
+      const vector<unsigned> ids=v.Selection();
+      if (ids.size()!=1) break;
+      const Row &r=v.rows[ids.front()];
+      const wstring dir=id!=OutputDirId ? Parent(r.path) : r.singleFile?Parent(r.output):r.output;
+      if (Directory(dir))
+        ShellExecuteW(v.wnd,L"open",dir.c_str(),NULL,NULL,SW_SHOWNORMAL);
+      break;
+    }
+    case SourcePathId: case OutputPathId: case ReasonId: {
+      UString text;
+      for (unsigned i:v.Selection()) {
+        const Row &r=v.rows[i];
+        const wstring &value=id==ReasonId?r.reason:id==SourcePathId?r.path:r.output;
+        if (value.empty()) return true;
+        if (!text.IsEmpty()) text+=L"\r\n";
+        text+=value.c_str();
       }
+      if (!text.IsEmpty()) NWindows::ClipboardSetText(v.wnd,text);
       break;
     }
     case CopyId: {
@@ -368,8 +558,8 @@ bool Board::Click(unsigned id) {
 }
 bool Board::Notify(LPNMHDR h) {
   if (!s->list || h->hwndFrom!=s->list) return false;
-  if (h->code==LVN_ITEMCHANGED) {
-    EnableWindow(s->folder,s->Selected()>=0);
+  if (h->code==LVN_ITEMCHANGED || h->code==LVN_ODSTATECHANGED) {
+    s->EnableFolder();
     return false;
   }
   if (h->code==LVN_GETDISPINFOW) {

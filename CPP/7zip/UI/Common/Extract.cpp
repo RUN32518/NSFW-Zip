@@ -155,7 +155,7 @@ static HRESULT DecompressArchive(
     RINOK(archive->GetNumberOfItems(&numItems))
     
 #ifdef NSFWZIP_PLANNER
-    if (options.ActualFolder==options.OutputBase && !options.NamedFolder && NDesk::Read(L"OpenOutput")==1)
+    if (options.ActualFolder==options.OutputBase && !options.NamedFolder && (NDesk::batch || NDesk::Read(L"OpenOutput")==1))
       ecs->TrackRoot=options.ActualFolder;
     if (ecs->CompletedItems.Size() != numItems)
     {
@@ -473,9 +473,12 @@ HRESULT Extract(
     ecs->Volumes=NULL;
     ecs->TrackRoot.Empty();
     ecs->SingleFolder.Empty();
+    ecs->SingleFile.Empty();
+    ecs->ConflictSkipped=false;
     ecs->MultipleOutputs=false;
     NDesk::archive=options.StdInMode?arcPaths[i]:arcPathsFull[i];
     NDesk::zip=NDesk::ZipPath(arcPaths[i]);
+    NDesk::detected=0;
     NDesk::retryMessage.Empty();
     if (tasks>1 && !NDesk::reuse)
     {
@@ -578,7 +581,7 @@ retryArchive:
 #ifdef NSFWZIP_PLANNER
     if (NDesk::skip)
     {
-      task.skipped=true;
+      task.skipped=task.passwordSkip=true;
       planErrors+=NDesk::Tr(L"\u5df2\u8df3\u8fc7 ",L"Skipped ");
       planErrors+=arcPath;
       planErrors.Add_LF();
@@ -741,10 +744,14 @@ retryArchive:
       continue;
     }
     const CArchiveLink &payload=inner.Arcs.IsEmpty()?arcLink:inner;
+    ecs->Compare.codecs=codecs;
+    ecs->Compare.archive=inner.Arcs.IsEmpty()?arcPathsFull[i]:inner.Arcs.Front().Path;
+    ecs->Compare.password=desktop->PasswordIsDefined ? &desktop->Password : NULL;
+    desktop->Compare=&ecs->Compare;
     if (options.PlanMode != NPlan::Ordinary)
     {
       const HRESULT planned = NPlan::ExtractPlanned(payload, arcPathsFull[i], arcPathsFull, options,
-          fi.Size + arcLink.VolumesSize, faeCallback, ecs, detail);
+          fi.Size + arcLink.VolumesSize, faeCallback, ecs, detail, *desktop->ProgressDialog);
       if (planned == HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION) && NDesk::zip && desktop->PasswordWasAsked)
       {
         NDesk::retry = true;
@@ -753,7 +760,7 @@ retryArchive:
       if (NDesk::retry) goto retryArchive;
       if (NDesk::skip)
       {
-        task.skipped=true;
+        task.skipped=task.passwordSkip=true;
         planErrors+=NDesk::Tr(L"\u5df2\u8df3\u8fc7 ",L"Skipped ");
         planErrors+=arcPath;
         planErrors.Add_LF();
@@ -795,7 +802,7 @@ retryArchive:
       if (NDesk::retry) goto retryArchive;
       if (NDesk::skip)
       {
-        task.skipped=true;
+        task.skipped=task.passwordSkip=true;
         planErrors+=NDesk::Tr(L"\u5df2\u8df3\u8fc7 ",L"Skipped ");
         planErrors+=arcPath;
         planErrors.Add_LF();
@@ -805,6 +812,7 @@ retryArchive:
       if (!ecs->MultipleOutputs && !ecs->SingleFolder.IsEmpty()) options.ActualFolder=ecs->SingleFolder;
       if (ordinaryResult==E_ABORT || ordinaryResult==E_OUTOFMEMORY) return ordinaryResult;
       if (ordinaryResult!=S_OK) {
+        ecs->ConflictSkipped=false;
         complete=false;
         planErrors+=arcPath; planErrors.Add_LF();
         planErrors+=errorMessage.IsEmpty()?NError::MyFormatMessage(ordinaryResult):errorMessage;
@@ -829,6 +837,14 @@ retryArchive:
       RINOK(faeCallback->SetCompleted(&totalPackProcessed))
     }
     task.ok=complete && !ecs->Incomplete && desktop->IssueCount==issues;
+    if (!task.ok && ecs->ConflictSkipped && desktop->IssueCount==issues)
+      task.skipped=true;
+    if (board && task.ok) {
+      if (options.PlanMode==NPlan::Ordinary && !ecs->MultipleOutputs)
+        options.ActualFile=ecs->SingleFile;
+      task.singleFile=!options.ActualFile.IsEmpty();
+      task.output=task.singleFile ? options.ActualFile : options.ActualFolder;
+    }
     task.retained=!jobs.Finish(task.ok,planErrors);
 #endif
 

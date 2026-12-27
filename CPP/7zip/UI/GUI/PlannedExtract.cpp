@@ -11,6 +11,9 @@
 #include "../../../Windows/ErrorMsg.h"
 #include "PlannedExtract.h"
 #include "PlanConflict.h"
+#include "PreviewModel.h"
+#include "BatchView.h"
+#include "../FileManager/ProgressDialog2.h"
 
 // The upstream PCH targets Windows 2000. Our desktop target is Windows 10.
 #if _WIN32_WINNT < 0x0600
@@ -201,7 +204,7 @@ struct Guard {
         || (fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
       Fail(Text(L"不安全的目录", L"Unsafe directory"), path);
   }
-  void Base(const wstring &path) {
+  void Base(const wstring &path, bool readOnly = false) {
     // Local drive or UNC share. Never accept device paths.
     size_t i = 3;
     if (path.compare(0,2,L"\\\\") == 0 && path.compare(0,4,L"\\\\?\\") &&
@@ -217,11 +220,14 @@ struct Guard {
       const size_t end = path.find(L'\\',i);
       const wstring part = path.substr(0,end);
       if (!Valid(path.substr(i,end-i))) Fail(Text(L"无效目录",L"Invalid directory"),part);
-      if (!Disk(part).exists) {
+      const Disk disk(part);
+      if (readOnly) {
+        if (disk.exists && !disk.dir) Fail(Text(L"目标目录已被文件占用",L"Output directory occupied by a file"),part);
+      } else if (!disk.exists) {
         if (!CreateDirectoryW(part.c_str(),NULL)) SystemError(part);
         created.push_back(part);
       }
-      Pin(part);
+      if (!readOnly) Pin(part);
       if (end == wstring::npos) break;
       i = end+1;
     }
@@ -285,7 +291,11 @@ struct Planner {
   size_t next = 1;
   size_t root = 0;
   bool skipped = false;
-  Planner(const CExtractOptions &o, const Names &s): opt(o), sources(s), tree(1) {}
+  CompareSource *compare = NULL;
+  const Stage *staged = NULL;
+  CProgressDialog *progress;
+  Names conflicts, numbered;
+  Planner(const CExtractOptions &o, const Names &s, CProgressDialog *p): opt(o), sources(s), tree(1), progress(p) {}
 
   // Resolve a single item before extracting. Manual names are always leaves,
   // and run through the same checks as the initial name.
@@ -298,6 +308,7 @@ struct Planner {
       if (sources.count(path)) Fail(Text(L"目标与源压缩包重合", L"Destination is a source archive"),path);
       Disk d(path);
       if (!d.exists) return path;
+      if (!progress) { conflicts.insert(path); return path; }
       const bool mismatch = dir != d.dir;
       const unsigned kind = (dir ? 1u : 0u) + (mismatch ? 2u : 0u);
       Conflict c;
@@ -315,7 +326,19 @@ struct Planner {
         } while (reserved.count(c.suggestion) || Disk(Join(parent,c.suggestion)).exists);
       }
       if (c.choice == Ask) {
-        c.Show();
+        NBatch::Interaction waiting(progress->Tasks);
+        if (file && !mismatch && compare) {
+          compare->index=file->index;
+          compare->staged.Empty();
+          if (staged && file->probed) compare->staged=staged->File(file->index).c_str();
+          compare->member.Empty();
+          for (const auto &part:file->parts) {
+            if (!compare->member.IsEmpty()) compare->member.Add_PathSepar();
+            compare->member+=part.c_str();
+          }
+          c.compare=compare;
+        }
+        progress->RunPrompt([&](HWND owner) { c.Show(owner); });
         if (c.scope == 1) policy[kind] = c.choice;
         if (c.scope == 2) opt.BatchConflict[kind] = c.choice;
       }
@@ -332,8 +355,11 @@ struct Planner {
       }
       if (c.choice != Manual) throw (HRESULT)E_ABORT;
       if (!Valid(c.name) || (!Same(c.name,name) && reserved.count(c.name))) {
-        MessageBoxW(NULL, Text(L"名称无效或已被本次输出占用，请重新输入。",
-          L"Invalid name or reserved by another output. Choose a different name."),L"NSFW-Zip",MB_ICONWARNING);
+        NBatch::Interaction waiting(progress->Tasks);
+        progress->RunPrompt([](HWND owner) {
+          MessageBoxW(owner, Text(L"名称无效或已被本次输出占用，请重新输入。",
+            L"Invalid name or reserved by another output. Choose a different name."),L"NSFW-Zip",MB_ICONWARNING);
+        });
         continue;
       }
       name = c.name;
@@ -418,6 +444,7 @@ struct Planner {
             do { leaf = Number(numbering,next++,true); } while (reserved.count(leaf));
             reserved.insert(leaf);
           } else leaf = allocate(pair.first,true);
+          if (!progress && (all || leaf != pair.first)) numbered.insert(Join(f.output,leaf));
           child.output = leaf;
         }
         for (const auto &pair: f.children) {
@@ -428,12 +455,15 @@ struct Planner {
       for (size_t i = 0; i < leaves.size(); ++i) {
         Entry *e = f.files[i];
         e->output = Resolve(f.output, leaves[i], reserved, e->overwrite, e);
+        if (!progress && leaves[i] != e->parts.back()) numbered.insert(e->output);
       }
     }
     opt.OutputBase=base.c_str();
     opt.ActualFolder=(!direct ? tree[root].output :
         (tree[0].children.size()==1 && tree[0].files.empty() ?
           tree[tree[0].children.begin()->second].output : base)).c_str();
+    if (direct && top == 1 && tree[0].files.size() == 1)
+      opt.ActualFile=tree[0].files[0]->output.c_str();
     if (direct) tree[root].output.clear(); // base already exists
   }
 
@@ -511,41 +541,13 @@ static void Decode(const CArc &arc, Stage &stage, const CRecordVector<UInt32> &i
     }
   }
 }
-} // namespace
-
-HRESULT DecodeTar(const CArc &arc,const FString &dir,const CExtractOptions &options,
-    IFolderArchiveExtractCallback *ui,CArchiveExtractCallback *ecs)
-try {
-  Stage stage;
-  stage.path=dir.Ptr();
-  stage.names.Add(L"content.tar");
-  CRecordVector<UInt32> indices;
-  indices.Add(0);
-  Decode(arc,stage,indices,options,0,ui,ecs);
-  stage.path.clear(); // the batch owns the TAR until the inner handler closes
-  return S_OK;
-} catch (HRESULT hr) { return hr; }
-  catch (const wstring &) { return E_FAIL; }
-
-HRESULT ExtractPlanned(const CArchiveLink &link, const UString &src,
-    const UStringVector &sources, const CExtractOptions &options, UInt64 packSize,
-    IFolderArchiveExtractCallback *ui, CArchiveExtractCallback *ecs, UString &error)
-try {
-  const CArc &arc = link.Arcs.Back();
-  const wstring source = Full(src.Ptr());
-  const size_t slash = source.rfind(L'\\');
-  const wstring base = options.BesideSource ? Full(source.substr(0,slash+1)) : Full(options.OutputDir.Ptr());
-  Names protectedFiles;
-  FOR_VECTOR(i,sources) protectedFiles.insert(Full(sources[i].Ptr()));
-  FOR_VECTOR(i,link.VolumePaths) protectedFiles.insert(Full(link.VolumePaths[i].Ptr()));
+static void Scan(const CArc &arc,const CExtractOptions &options,IFolderArchiveExtractCallback *ui,
+    Stage &stage,vector<Entry> &entries,CRecordVector<UInt32> &probes,
+    CRecordVector<UInt32> &filtered,PreviewModel *preview) {
   UInt32 count;
   Check(arc.Archive->GetNumberOfItems(&count));
-  Guard ancestors;
-  Stage stage;
-  vector<Entry> entries;
-  CRecordVector<UInt32> probes, output, filtered;
   for (UInt32 i = 0; i < count; ++i) {
-    if ((i & 255) == 0) Check(ui->SetCompleted(NULL));
+    if (ui && (i & 255) == 0) Check(ui->SetCompleted(NULL));
     stage.names.AddNew();
     if (arc.Ask_Aux) {
       bool aux = false;
@@ -556,7 +558,13 @@ try {
     Check(arc.GetItem(i,item));
     wstring path(item.Path.Ptr(),item.Path.Len());
     auto parts = Parts(path,item.IsDir);
-    if (parts.empty() || (options.CleanMetadata && Metadata(parts,item.IsDir))) {
+    const bool omit=parts.empty() || (options.CleanMetadata && Metadata(parts,item.IsDir));
+    if (preview) {
+      std::replace(path.begin(),path.end(),L'/',L'\\');
+      if (!path.empty() && path.back()==L'\\') path.pop_back();
+      preview->original.push_back({path,omit ? Text(L"过滤",L"filtered") : L"",item.IsDir});
+    }
+    if (omit) {
       if (options.DeleteSource && !item.IsDir) {
         RejectSpecial(arc.Archive,i,path);
         stage.names[i]=(std::to_wstring(i)+L".filtered").c_str();
@@ -578,12 +586,139 @@ try {
       const wstring ext = leaf.substr(Extension(leaf));
       stage.names[i] = (std::to_wstring(i) + (ext.size() < 20 ? ext : L"")).c_str();
       if (options.CleanMetadata && leaf.compare(0,2,L"._") == 0) {
+        if (preview) preview->original.back().note=Text(L"待确认",L"pending");
         probes.Add(i);
         e.probed = true;
       }
     }
     entries.push_back(std::move(e));
   }
+}
+} // namespace
+
+void PreviewModel::Build(const CArchiveLink &link,const UString &source,const PreviewOptions &p) {
+  const CArc &arc=link.Arcs.Back();
+  wstring base=p.base.Ptr();
+  if (base.empty()) throw wstring(Text(L"请选择目标目录",L"Choose an output folder"));
+  if (p.mode==Ordinary && !p.suffix.IsEmpty()) base=Join(base,p.suffix.Ptr());
+  if (p.mode==Ordinary)
+    for (size_t pos=0;(pos=base.find(L'*',pos))!=wstring::npos;pos+=arc.DefaultName.Len())
+      base.replace(pos,1,arc.DefaultName.Ptr());
+  base=Full(base);
+  Guard check;
+  check.Base(base,true);
+  basePath=base;
+  destination=base;
+  const wstring stem=BaseName(source.Ptr(),link);
+  if (arc.FormatIndex>=0) {
+    const UString &format=p.codecs->Formats[(unsigned)arc.FormatIndex].Name;
+    if (format.IsEqualTo_Ascii_NoCase("gzip") || format.IsEqualTo_Ascii_NoCase("bzip2") ||
+        format.IsEqualTo_Ascii_NoCase("xz")) {
+      const wchar_t *ext=PathFindExtensionW(source.Ptr());
+      if (Same(ext,L".tgz") || Same(ext,L".tbz2") || Same(ext,L".txz") ||
+          Same(PathFindExtensionW(stem.c_str()),L".tar")) {
+        summary=Text(L"内部 TAR 目录待确认，需要读取压缩内容。",L"Pending: the inner TAR requires decoding.");
+        return;
+      }
+    }
+  }
+  CExtractOptions opt;
+  opt.PlanMode=p.mode;
+  opt.CleanMetadata=p.mode>=Rename && p.clean;
+  Stage stage;
+  vector<Entry> entries;
+  CRecordVector<UInt32> probes,filtered;
+  Scan(arc,opt,NULL,stage,entries,probes,filtered,this);
+  Names sources,dirs,files;
+  FOR_VECTOR(i,*p.archives) sources.insert(Full((*p.archives)[i].Ptr()));
+  FOR_VECTOR(i,link.VolumePaths) sources.insert(Full(link.VolumePaths[i].Ptr()));
+  Planner plan(opt,sources,NULL);
+  if (p.mode!=Ordinary && !entries.empty()) {
+    plan.Build(entries,base,stem);
+    if (!opt.ActualFolder.IsEmpty()) destination=opt.ActualFolder.Ptr();
+    if (!opt.ActualFile.IsEmpty()) destination=opt.ActualFile.Ptr();
+    for (size_t i:plan.order)
+      if (!plan.tree[i].output.empty()) dirs.insert(plan.tree[i].output);
+  }
+  bool eliminate=p.eliminate;
+  if (p.mode==Ordinary) {
+    for (const auto &e:entries)
+      if (!Same(e.parts.front(),PathFindFileNameW(base.c_str())) || (!e.dir && e.parts.size()==1))
+        eliminate=false;
+    for (auto &e:entries) {
+      if (p.noPaths && e.dir) continue;
+      wstring path=base;
+      for (size_t j=p.noPaths?e.parts.size()-1:(eliminate?1:0);j<e.parts.size();++j) {
+        path=Join(path,e.parts[j]);
+        if (j+1<e.parts.size() || e.dir) dirs.insert(path);
+      }
+      if (!e.dir) e.output=path;
+    }
+  }
+  size_t conflicts=0,unknown=0,numbered=0;
+  UInt64 bytes=0;
+  auto add=[&](const wstring &path,bool dir,bool pending) {
+    wstring note;
+    auto mark=[&](const wchar_t *tag) { if (!note.empty()) note+=L" · "; note+=tag; };
+    if (pending) mark(Text(L"待确认",L"pending"));
+    if (plan.numbered.count(path)) { ++numbered; mark(Text(L"自动编号",L"numbered")); }
+    if (plan.conflicts.count(path) || (p.mode==Ordinary && Disk(path).exists)) {
+      mark(Text(L"磁盘冲突",L"disk conflict")); ++conflicts;
+    }
+    if (!dir && (!files.insert(path).second || dirs.count(path))) mark(Text(L"包内重名",L"duplicate"));
+    const size_t offset=base.size()+(base.back()==L'\\'?0:1);
+    output.push_back({path.substr(offset),note,dir});
+  };
+  for (const auto &dir:dirs) add(dir,true,false);
+  size_t count=0,omitted=0;
+  for (const auto &e:entries) if (!e.output.empty()) {
+    add(e.output,false,e.probed);
+    ++count;
+    if (!e.info.known || e.info.size>~UInt64(0)-bytes) ++unknown;
+    else bytes+=e.info.size;
+  }
+  for (const auto &line:original) if (line.note==Text(L"过滤",L"filtered")) ++omitted;
+  using std::to_wstring;
+  summary=to_wstring(count)+Text(L" 个文件，",L" files, ")+to_wstring(dirs.size())+
+      Text(L" 个目录，",L" folders, ")+to_wstring(bytes)+Text(L" 字节",L" bytes");
+  if (unknown) summary+=Text(L" + 大小未知 ",L" + unknown ")+to_wstring(unknown);
+  summary+=Text(L"    过滤 ",L"    Filtered ")+to_wstring(omitted)+Text(L"    编号 ",L"    Numbered ")+to_wstring(numbered)
+      +Text(L"    冲突 ",L"    Conflicts ")+to_wstring(conflicts);
+  if (entries.empty()) summary+=Text(L"\r\n没有有效内容",L"\r\nNo valid content");
+  else if (!probes.IsEmpty()) summary+=Text(L"\r\n待确认项暂按保留估算，实际结构可能变化。",L"\r\nPending items included. Layout may change.");
+  else if (conflicts) summary+=Text(L"\r\n冲突暂按原名展示，解压时重新检查。",L"\r\nNames shown before conflict resolution. Rechecked on extraction.");
+}
+
+HRESULT DecodeTar(const CArc &arc,const FString &dir,const CExtractOptions &options,
+    IFolderArchiveExtractCallback *ui,CArchiveExtractCallback *ecs)
+try {
+  Stage stage;
+  stage.path=dir.Ptr();
+  stage.names.Add(L"content.tar");
+  CRecordVector<UInt32> indices;
+  indices.Add(0);
+  Decode(arc,stage,indices,options,0,ui,ecs);
+  stage.path.clear(); // the batch owns the TAR until the inner handler closes
+  return S_OK;
+} catch (HRESULT hr) { return hr; }
+  catch (const wstring &) { return E_FAIL; }
+
+HRESULT ExtractPlanned(const CArchiveLink &link, const UString &src,
+    const UStringVector &sources, const CExtractOptions &options, UInt64 packSize,
+    IFolderArchiveExtractCallback *ui, CArchiveExtractCallback *ecs, UString &error, CProgressDialog &progress)
+try {
+  const CArc &arc = link.Arcs.Back();
+  const wstring source = Full(src.Ptr());
+  const size_t slash = source.rfind(L'\\');
+  const wstring base = options.BesideSource ? Full(source.substr(0,slash+1)) : Full(options.OutputDir.Ptr());
+  Names protectedFiles;
+  FOR_VECTOR(i,sources) protectedFiles.insert(Full(sources[i].Ptr()));
+  FOR_VECTOR(i,link.VolumePaths) protectedFiles.insert(Full(link.VolumePaths[i].Ptr()));
+  Guard ancestors;
+  Stage stage;
+  vector<Entry> entries;
+  CRecordVector<UInt32> probes, output, filtered;
+  Scan(arc,options,ui,stage,entries,probes,filtered,NULL);
   if (entries.empty())
     Fail(Text(L"没有有效内容，已保留源文件。", L"No valid content. Source retained."),source);
   ancestors.Base(base);
@@ -594,7 +729,9 @@ try {
     for (auto &e: entries)
       if (e.probed && AppleDouble(stage.File(e.index))) e.parts.clear();
   }
-  Planner plan(options,protectedFiles);
+  Planner plan(options,protectedFiles,&progress);
+  plan.compare=&ecs->Compare;
+  plan.staged=&stage;
   plan.Build(entries,base,options.CompoundName.IsEmpty()?BaseName(source,link):wstring(options.CompoundName.Ptr()));
   for (auto &e : entries)
     if (!e.output.empty() && !e.probed) output.Add(e.index);
@@ -602,6 +739,7 @@ try {
   Decode(arc,stage,output,options,packSize,ui,ecs);
   plan.Commit(entries,stage,ecs);
   ancestors.created.clear();
+  ecs->ConflictSkipped=plan.skipped;
   if (plan.skipped)
     Fail(Text(L"已跳过部分项目，保留源文件。", L"Some items were skipped. Source retained."),source);
   return S_OK;

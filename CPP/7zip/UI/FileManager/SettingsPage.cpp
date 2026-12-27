@@ -133,6 +133,8 @@ bool CSettingsPage::OnInit()
   st.Load();
 
   CheckButton(IDX_SETTINGS_SHOW_DOTS, st.ShowDots);
+  CheckButton(IDX_SETTINGS_BATCH_SOUND,NDesk::Read(L"BatchSound")!=0);
+  SetItemText(IDX_SETTINGS_BATCH_SOUND,NDesk::Tr(L"全部任务完成后播放提示音",L"Play a sound when all tasks finish"));
   CheckButton(6360,NDesk::Read(L"OpenOutput")!=0);
   SetItemText(6360,NDesk::Tr(L"解压成功后自动打开目标文件夹",L"Open the output folder after successful extraction"));
   SetItemText(6361,NDesk::Tr(L"请求删除源文件时的处理方式：",L"When source deletion is requested:"));
@@ -297,7 +299,8 @@ LONG CSettingsPage::OnApply()
     st.ShowSystemMenu = IsButtonCheckedBool(IDX_SETTINGS_SHOW_SYSTEM_MENU);
 
     st.Save();
-    if (!NDesk::Save(L"OpenOutput",IsButtonCheckedBool(6360)) ||
+    if (!NDesk::Save(L"BatchSound",IsButtonCheckedBool(IDX_SETTINGS_BATCH_SOUND)) ||
+        !NDesk::Save(L"OpenOutput",IsButtonCheckedBool(6360)) ||
         !NDesk::Save(L"PermanentDelete",SendMessageW(GetItem(6362),CB_GETCURSEL,0,0)==1))
       return PSNRET_INVALID_NOCHANGEPAGE;
     SaveCleanMetadata(IsButtonCheckedBool(IDX_SETTINGS_CLEAN_METADATA));
@@ -442,6 +445,7 @@ bool CSettingsPage::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
       break;
     */
     case IDX_SETTINGS_SHOW_DOTS:
+    case IDX_SETTINGS_BATCH_SOUND:
     case 6360:
     case IDX_SETTINGS_CLEAN_METADATA:
     case IDX_SETTINGS_SHOW_SYSTEM_MENU:

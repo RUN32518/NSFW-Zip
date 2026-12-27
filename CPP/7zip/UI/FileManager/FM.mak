@@ -38,12 +38,14 @@ FM_OBJS = \
   $O\MenuPage.obj \
   $O\MyLoadMenu.obj \
   $O\OpenCallback.obj \
+  $O\TransferSettings.obj \
   $O\OptionsDialog.obj \
   $O\Panel.obj \
   $O\PanelCopy.obj \
   $O\PanelCrc.obj \
   $O\PanelDrag.obj \
   $O\PanelFolderChange.obj \
+  $O\Adjacent.obj \
   $O\PanelItemOpen.obj \
   $O\PanelItems.obj \
   $O\PanelKey.obj \

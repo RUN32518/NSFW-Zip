@@ -1,9 +1,10 @@
 // Modified by the NSFW-Zip project on 2026-12-17, 2026-12-18.
 #include "ExtractDialogRes.h"
+#include "InspectRes.h"
 #include "../../GuiCommon.rc"
 
 #define xc 336
-#define yc 211
+#define yc 225
 #include "../FileManager/DesktopRes.h"
 
 #undef g1xs
@@ -65,6 +66,8 @@ BEGIN
   LTEXT "Password encoding",IDT_PASSWORD_CP, g2x, m + 136, g2xs, 8
   COMBOBOX IDC_PASSWORD_CP,g2x,m+148,g2xs,110,MY_COMBO
 
+  PUSHBUTTON "Preview...", IDB_PLAN_PREVIEW, m, by, bxs, bys
+  CONTROL "Filter metadata", IDB_CLEAN_ONCE, MY_CHECKBOX, m, m + 181, xc, 10
   DEFPUSHBUTTON  "OK",     IDOK,     bx3, by, bxs, bys, WS_GROUP
   PUSHBUTTON     "Cancel", IDCANCEL, bx2, by, bxs, bys
   PUSHBUTTON     "Help",   IDHELP,   bx1, by, bxs, bys

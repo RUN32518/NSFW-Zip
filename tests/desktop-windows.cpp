@@ -1,5 +1,6 @@
 // Windows 10 x64 integration probe. No Explorer registration needed.
 #include <windows.h>
+#include "fixture-path.h"
 #include <tlhelp32.h>
 #include <shlobj.h>
 #include <wrl/client.h>
@@ -148,6 +149,7 @@ struct Window {
 
 int wmain(int argc, wchar_t **argv) try {
     CHECK(argc == 5);
+    CHECK(IsTestCopy(argv[1], L"upstream") && IsTestCopy(argv[2], L"portable"));
     CHECK(SUCCEEDED(OleInitialize(nullptr)));
     const wstring original(argv[1]), app(argv[2]), file(argv[3]);
     const bool chinese = !wcscmp(argv[4], L"zh-cn");

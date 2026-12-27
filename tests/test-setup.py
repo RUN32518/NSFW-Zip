@@ -1,9 +1,9 @@
 import os, runpy, sys
+os.environ['NSFW_TEST_PORTABLE']='1'
 from pathlib import Path
-globals().update({k:v for k,v in runpy.run_path('tests/test-credentials.py').items() if not k.startswith('__')})
-lab=Path(os.environ["SANDBOX"]).resolve()
-assert lab.parent==ROOT/"build" and lab.name.startswith("release-") and len(lab.name)==40
-assert (lab/"LAB").read_text().strip()==lab.name[8:], "Only run against a sandbox build"
+globals().update({k:v for k,v in runpy.run_path(str(Path(__file__).with_name('test-credentials.py'))).items() if not k.startswith('__')})
+lab=isolation.release_lab()
+isolation.require(not (lab/"Installed").exists(), "Expected unused setup workspace")
 def controls(w):
     out=[]
     @enum
@@ -76,8 +76,8 @@ def await_finish(p,mapped=False,choice=None):
         with winreg.OpenKey(userkey,db,0,winreg.KEY_SET_VALUE) as k:
             winreg.DeleteValue(k,'RestartConfirmed')
     print("PASS finish page",choice or 'uninstaller',flush=True)
-def run_wizard(chinese,shell,upgrade=False,mapped=False):
-    p=subprocess.Popen([setup])
+def run_wizard(chinese,shell,upgrade=False,mapped=False,installer=setup):
+    p=subprocess.Popen([installer])
     try:
         w=wait_for(p.pid,lambda w:get(w,1002) and get(w,1))
         box=get(w,1002)
@@ -152,7 +152,13 @@ def suite():
         write(prefs,"seed","Preference")
         passwords.parent.mkdir(exist_ok=True)
         passwords.write_bytes(b"synthetic test marker")
-        run_wizard(chinese,i!=1)
+        previous=lab/'previous-setup.exe'
+        cross_version=i==0 and previous.is_file()
+        initial=lab/('previous' if cross_version else 'desktop')
+        run_wizard(chinese,i!=1,installer=previous if cross_version else setup)
+        isolation.verify()
+        isolation.require(isolation.digest(folder/'NSFW-Zip.exe') == isolation.digest(initial/'NSFW-Zip.exe'),
+                          'Unexpected detection executable')
         probe=subprocess.run([folder/'NSFW-Zip.exe','--detect-honeyview'],timeout=5)
         assert probe.returncode in (0,1)
         assert read(prefs,"HoneyviewDetected")==int(probe.returncode==0)
@@ -164,14 +170,22 @@ def suite():
         assert read(classes+'.7z') is None
         assert (read(server)==str(folder/'NSFW-ZipShell.dll'))==(i!=1)
         assert (folder/'NSFW-ZipG.exe').is_file() and (lab/'Start'/'NSFW-Zip.lnk').is_file()
-        assert all((folder/path.relative_to(lab/'desktop')).read_bytes()==path.read_bytes()
-                   for path in (lab/'desktop').rglob('*') if path.is_file())
+        def matches(source):
+            return all((folder/path.relative_to(source)).read_bytes()==path.read_bytes()
+                       for path in source.rglob('*') if path.is_file())
+        assert matches(initial)
         if i<2:
-            # Simulate the interrupted upgrade: new files and old uninstall metadata.
+            # Use prior binaries when available, otherwise simulate stale uninstall metadata.
             arp=r"Microsoft\Windows\CurrentVersion\Uninstall\NSFW-Zip"
-            version=read(arp,"DisplayVersion")
-            assert version and version in setup.name
-            write(arp,"0.6.0","DisplayVersion")
+            version=setup.name.split('-v',1)[1].split('-x64')[0]
+            old_version=read(arp,"DisplayVersion")
+            assert old_version==("1.2.0" if cross_version else version)
+            if not cross_version:
+                old_version="0.6.0"
+                write(arp,old_version,"DisplayVersion")
+            with winreg.CreateKey(userkey,db+"\\"+prefs) as key:
+                winreg.SetValueEx(key,"ThumbnailSize",0,winreg.REG_DWORD,128)
+                winreg.SetValueEx(key,"PermanentDelete",0,winreg.REG_DWORD,0)
             if i==0:
                 # A locked uninstaller must stop the upgrade before replacing any files.
                 notice=folder/'NOTICE.txt'
@@ -179,7 +193,7 @@ def suite():
                 with (folder/'Uninstall.exe').open('rb'):
                     assert subprocess.run([setup,'/S'],timeout=10).returncode!=0
                 assert notice.read_bytes()==b"previous version"
-                assert read(arp,"DisplayVersion")=="0.6.0"
+                assert read(arp,"DisplayVersion")==old_version
                 print("PASS upgrade protection with an occupied uninstaller",flush=True)
             if i==0:
                 shell=folder/'NSFW-ZipShell.dll'
@@ -187,10 +201,10 @@ def suite():
                 with shell.open('rb'):
                     assert subprocess.run([setup,'/S'],timeout=10).returncode!=0
                 assert notice.read_bytes()==b"previous version"
-                assert read(arp,"DisplayVersion")=="0.6.0"
+                assert read(arp,"DisplayVersion")==old_version
                 # Keep a real image mapped like Explorer. Distinguish the old
                 # bytes with a harmless PE overlay, without requiring an old release.
-                previous=shell.read_bytes()+b"old test version"
+                previous=shell.read_bytes()+(b"" if cross_version else b"old test version")
                 shell.write_bytes(previous)
                 unrelated=folder/'NSFW-ZipShell.dll.old.0'
                 unrelated.write_bytes(b'unrelated')
@@ -213,6 +227,9 @@ def suite():
                 run_wizard(chinese,False,upgrade=True)
             assert (folder/'NOTICE.txt').read_bytes()==(lab/'desktop/NOTICE.txt').read_bytes()
             assert read(arp,"DisplayVersion")==version
+            assert matches(lab/'desktop')
+            assert read(prefs,"ThumbnailSize")==128 and read(prefs,"PermanentDelete")==0
+            if cross_version: print("PASS 1.2.0 payload upgrade to",version,flush=True)
             assert read(arp,"InstallLocation")==str(folder)
             assert read(arp,"UninstallString")=='"'+str(folder/'Uninstall.exe')+'"'
             assert (read(server)==str(folder/'NSFW-ZipShell.dll'))==(i!=1)
@@ -241,6 +258,7 @@ def suite():
         marker=folder/'user-created.txt'
         marker.write_text('unrelated')
         uninstall(chinese,settings,vault)
+        isolation.verify()
         assert marker.read_text()=='unrelated'
         marker.unlink()
         assert not list(folder.iterdir()),list(folder.iterdir())

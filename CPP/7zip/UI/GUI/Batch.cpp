@@ -2,6 +2,7 @@
 #pragma warning(push,3)
 #include <string>
 #include <vector>
+#include <map>
 #include <algorithm>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -9,16 +10,15 @@
 #include "../../../Windows/FileDir.h"
 #include "../FileManager/Desktop.h"
 #include "Batch.h"
+#include "../Common/VolumeName.h"
 #include "PlannedExtract.h"
 
 namespace NBatch {
 using namespace std;
 using NDesk::Tr;
 using namespace NWindows;
-static wstring Lower(wstring s) {
-  if (!s.empty()) CharLowerBuffW(&s[0],(DWORD)s.size());
-  return s;
-}
+using NVolume::Lower;
+using NVolume::First;
 static wstring Parent(const wstring &s) {
   return s.substr(0,s.rfind(L'\\')+1);
 }
@@ -26,33 +26,6 @@ static bool Ends(const wstring &s,const wchar_t *suffix) {
   size_t n=wcslen(suffix);
   return s.size()>=n && s.compare(s.size()-n,n,suffix)==0;
 }
-static bool Digits(const wstring &s) {
-  return !s.empty() && s.size()<=8 && s.find_first_not_of(L"0123456789")==wstring::npos;
-}
-// Identify likely continuations only for scheduling and diagnostics.
-// The deletion list comes exclusively from handles used by the archive engine.
-static wstring First(const wstring &name) {
-  wstring s=Lower(name);
-  size_t pos=s.rfind(L'.');
-  if (pos==wstring::npos || pos<s.rfind(L'\\')) return {};
-  wstring ext=s.substr(pos+1), base=s.substr(0,pos);
-  if (ext==L"rar") {
-    size_t p=base.rfind(L".part");
-    if (p!=wstring::npos && p>base.rfind(L'\\')) {
-      wstring n=base.substr(p+5);
-      if (Digits(n) && _wtoi(n.c_str())>1)
-        return name.substr(0,p+5)+wstring(n.size()-1,L'0')+L"1.rar";
-    }
-  }
-  if (ext.size()>=3 && Digits(ext) && _wtoi(ext.c_str())>1)
-    return name.substr(0,pos+1)+wstring(ext.size()-1,L'0')+L"1";
-  if (ext.size()>=3 && Digits(ext.substr(1))) {
-    if (ext[0]==L'z') return name.substr(0,pos)+L".zip";
-    if (ext[0]==L'r') return name.substr(0,pos)+L".rar";
-  }
-  return {};
-}
-
 UString Leader(const UString &path) {
   return First(path.Ptr()).c_str();
 }
@@ -209,6 +182,7 @@ struct Jobs::State {
   const CExtractOptions &opt;
   vector<unsigned> order;
   vector<wstring> paths;
+  map<unsigned,wstring> leaders;
   vector<Source> group;
   wstring primary,common,actual,tar;
   NFile::NDir::CTempDir temp;
@@ -223,9 +197,16 @@ struct Jobs::State {
 };
 
 Jobs::Jobs(const UStringVector &paths,const CExtractOptions &o):state(new State(o)) {
-  FOR_VECTOR(i,paths) state->paths.push_back(paths[i].Ptr());
-  for (unsigned pass=0;pass<2;pass++)
-    FOR_VECTOR(i,paths) if (First(state->paths[i]).empty()==(pass==0)) state->order.push_back(i);
+  state->paths.reserve(paths.Size());
+  state->order.reserve(paths.Size());
+  FOR_VECTOR(i,paths) {
+    state->paths.emplace_back(paths[i].Ptr());
+    wstring leader=First(state->paths.back());
+    if (leader.empty()) state->order.push_back(i);
+    else state->leaders.emplace(i,std::move(leader));
+  }
+  // Preserve input order within both groups, including on retry.
+  for (const auto &pair:state->leaders) state->order.push_back(pair.first);
 }
 Jobs::~Jobs(){delete state;}
 unsigned Jobs::Index(unsigned pos) const { return state->order.empty()?pos:state->order[pos]; }
@@ -236,16 +217,17 @@ bool Jobs::Begin(unsigned index,UString &errors) {
   s.started++;
   if (!errors.IsEmpty() && errors.Back()!=L'\n') errors.Add_LF();
   s.opt.ActualFolder.Empty();
+  s.opt.ActualFile.Empty();
   s.opt.OutputBase.Empty();
   s.opt.CompoundName.Empty();
   s.allowed=true;
   s.group.clear();
   if (s.opt.StdInMode) return true;
   s.primary=s.paths[index];
-  wstring leader=First(s.primary);
-  if (!leader.empty() && !s.opt.TestMode) {
+  const auto leader=s.leaders.find(index);
+  if (leader!=s.leaders.end() && !s.opt.TestMode) {
     errors+=Tr(L"请从首卷开始，或检查是否缺卷",L"Start from the first volume or check missing volumes");
-    errors+=L"\n";errors+=s.primary.c_str();errors+=L"\n";errors+=leader.c_str();errors.Add_LF();
+    errors+=L"\n";errors+=s.primary.c_str();errors+=L"\n";errors+=leader->second.c_str();errors.Add_LF();
     return false;
   }
   if (s.opt.DeleteSource) s.group.emplace_back(s.primary);

@@ -7,23 +7,29 @@ import secrets
 import sys
 import zipfile
 
-lab=Path(os.environ["SANDBOX"]).resolve()
-root=Path(__file__).resolve().parents[1]
-assert lab.parent==root/'build' and lab.name.startswith('release-') and (lab/'LAB').is_file()
+import isolation
+lab=isolation.release_lab()
+root=isolation.ROOT
 target=lab/('portable-'+secrets.token_hex(4))
+os.environ["NSFW_TEST_PORTABLE"]="1"
 os.environ["NSFW_APP"]=str(target)
 with zipfile.ZipFile(next((lab/'out').glob('*Portable.zip'))) as z:
+    for name in ('NSFW-Zip.exe','NSFW-ZipG.exe'):
+        if 'Settings.dat'.encode('utf-16le') not in z.read(name):
+            raise RuntimeError("Expected a portable payload")
     assert all('config' not in n.lower() and 'password' not in n.lower() and 'uninstall' not in n.lower() for n in z.namelist())
     z.extractall(target)
-globals().update({k:v for k,v in runpy.run_path('tests/test-batch.py', run_name='release_test').items() if not k.startswith('__')})
-assert APP==target
+globals().update({k:v for k,v in runpy.run_path(str(Path(__file__).with_name('test-batch.py')), run_name='release_test').items() if not k.startswith('__')})
+assert APP.parent==OUT and APP!=target
+# Run the copy made by the isolated harness, with its own fresh profile.
+target=APP
+for opened in (fm,ex,key): opened.Close()
+winreg.CloseKey(test_hive.value)
 cfg=target/'Config'
 vault=cfg/'Passwords.dat'
 archive=OUT/'plain.zip'
 writezip(archive,[('old/001.txt','ok')])
-installed=Path(os.environ['LOCALAPPDATA'])/'NSFW-Zip/Passwords.dat'
-def actual_profile():
-    return (snapshot(key),snapshot(fm),snapshot(ex),digest(installed.read_bytes()) if installed.exists() else None)
+actual_profile=isolation.stamps
 before=actual_profile()
 subprocess.run([target/"NSFW-Zip.exe","--rename",archive],timeout=8,check=True)
 assert (OUT/'plain/001.txt').read_text()=='ok' and archive.exists()
@@ -122,7 +128,7 @@ finally:close(p)
 assert bad.read_bytes()==b'invalid synthetic portable vault' and vault.read_bytes()==raw
 print("PASS unreadable vault retained",flush=True)
 blocked=lab/('blocked-'+secrets.token_hex(4))
-shutil.copytree(lab/'portable',blocked)
+shutil.copytree(target,blocked,ignore=shutil.ignore_patterns('Config'))
 (blocked/'Config').write_bytes(b'not a directory')
 for exe in ["NSFW-Zip.exe","NSFW-ZipG.exe"]:
     p=subprocess.Popen([blocked/exe,archive])
@@ -146,7 +152,7 @@ finally:
 assert actual_profile()==before
 print("PASS inaccessible Config fails without registry fallback",flush=True)
 for app in [target,lab/'desktop',ROOT/'dist/7zip-26.06-x64']:
-    demo=OUT/app.name
+    demo=OUT/('cli-'+app.name)
     demo.mkdir()
     original=demo/'file.txt'
     def cli(*args):

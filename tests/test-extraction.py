@@ -5,6 +5,7 @@ import io
 import json
 import os
 import platform
+import shutil
 import struct
 import subprocess
 import sys
@@ -16,27 +17,19 @@ import winreg
 import zipfile
 from pathlib import Path
 
+import isolation
+
 ROOT = Path(__file__).resolve().parents[1]
-APP = Path(os.environ.get("NSFW_APP", ROOT / "dist/NSFW-Zip-x64"))
+
+isolation.require(os.environ.get('NSFW_TEST_PORTABLE', '1') == '1',
+                  'Tests require private portable settings')
 OUT = Path(tempfile.mkdtemp(prefix="plan-",dir=ROOT / "build"))
-# In isolated runs exercise the shipping portable binaries with a fresh hive.
-# Do not share menu, deletion or password settings with a running desktop copy.
-isolated = os.environ.get("NSFW_TEST_PORTABLE")=="1"
-if isolated:
-    import shutil
-    base=ROOT/"dist/NSFW-Zip-x64-Portable"
-    if APP == ROOT/"dist/NSFW-Zip-x64":
-        APP=base
-    if (APP/"NSFW-Zip.exe").read_bytes()!=(base/"NSFW-Zip.exe").read_bytes():
-        raise RuntimeError("Expected portable build")
-    APP=Path(shutil.copytree(APP, OUT/"app", ignore=shutil.ignore_patterns("Config")))
-    config=APP/"Config"
-    config.mkdir()
-    test_hive=c.c_void_p()
-    rc=c.windll.advapi32.RegLoadAppKeyW(str(config/"Settings.dat"),c.byref(test_hive),winreg.KEY_ALL_ACCESS,0,0)
-    if rc: raise c.WinError(rc)
+APP = isolation.copy_portable(OUT/'app', os.environ.get('NSFW_APP'))
+config = APP/'Config'
+test_hive = isolation.open_hive(config/'Settings.dat')
+
 def profile_key():
-    return winreg.CreateKey(test_hive.value if isolated else winreg.HKEY_CURRENT_USER,r"Software\NSFW-Zip")
+    return winreg.CreateKey(test_hive.value,r"Software\NSFW-Zip")
 
 MODES = ["--auto","--rename","--rename-collapse","--rename-merge","--rename-all"]
 print("Test output", OUT, flush=True)
@@ -71,13 +64,14 @@ def drive(args,actions):
     end = time.monotonic()+12
     seen = []
     last = None
+    closing = {}
     try:
         while p.poll() is None:
             if time.monotonic()>end:
                 raise TimeoutError((args,seen))
             time.sleep(.04)
             for w in windows(p.pid):
-                if w == last:
+                if w == last or not user.IsWindowEnabled(w):
                     continue
                 title = label(w)
                 if get(w,6241):
@@ -114,6 +108,11 @@ def drive(args,actions):
                     seen.append([title,*texts])
                     user.PostMessageW(w,0x111,1 if get(w,1) else 2,0)
                 elif get(w,2) and any(k in label(get(w,2)) for k in ("Close","关闭")):
+                    # OnExternalCloseMessage relabels the button before showing
+                    # the validation result. Let the modal report take ownership.
+                    now=time.monotonic()
+                    if now-closing.setdefault(w,now)<.2 or not user.IsWindowEnabled(w):
+                        continue
                     seen.append([title,"completion"])
                     user.PostMessageW(w,16,0,0)
                 else:

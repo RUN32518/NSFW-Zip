@@ -4,6 +4,7 @@
 #include "StdAfx.h"
 #ifdef NSFWZIP_PLANNER
 #include "Desktop.h"
+#include "../GUI/BatchView.h"
 #endif
 
 #include "../../../Common/ComTry.h"
@@ -209,6 +210,12 @@ Z7_COM7F_IMF(CExtractCallbackImp::AskOverwrite(
     Int32 *answer))
 {
   COverwriteDialog dialog;
+#ifdef NSFWZIP_PLANNER
+  if (Compare && existTime && existSize && !Src_Is_IO_FS_Folder) {
+    Compare->password=PasswordIsDefined ? &Password : NULL;
+    dialog.Compare=Compare;
+  }
+#endif
 
   dialog.OldFileInfo.SetTime2(existTime);
   dialog.OldFileInfo.SetSize2(existSize);
@@ -220,8 +227,11 @@ Z7_COM7F_IMF(CExtractCallbackImp::AskOverwrite(
   dialog.NewFileInfo.Path = newName;
   dialog.NewFileInfo.Is_FileSystemFile = Src_Is_IO_FS_Folder;
   
-  ProgressDialog->WaitCreating();
-  const INT_PTR writeAnswer = dialog.Create(*ProgressDialog);
+#ifdef NSFWZIP_PLANNER
+  NBatch::Interaction waiting(ProgressDialog->Tasks);
+#endif
+  INT_PTR writeAnswer = IDCANCEL;
+  ProgressDialog->RunPrompt([&](HWND owner) { writeAnswer = dialog.Create(owner); });
   
   switch (writeAnswer)
   {
@@ -715,7 +725,10 @@ Z7_COM7F_IMF(CExtractCallbackImp::CryptoGetTextPassword(BSTR *password))
     const bool showPassword = NExtract::Read_ShowPassword();
     dialog.ShowPassword = showPassword;
     #endif
-    ProgressDialog->WaitCreating();
+    ProgressDialog->PrepareForPrompt();
+#ifdef NSFWZIP_PLANNER
+    NBatch::Interaction waiting(ProgressDialog->Tasks);
+#endif
     if (dialog.Create(*ProgressDialog) != IDOK)
       return E_ABORT;
     Password = dialog.Password;
@@ -1103,7 +1116,7 @@ Z7_COM7F_IMF(CExtractCallbackImp::RequestMemoryUse(
         (MultiArcMode
           || indexType != NArchive::NEventIndexType::kNoIndex
           || path);
-      ProgressDialog->WaitCreating();
+      ProgressDialog->PrepareForPrompt();
       if (dialog.Create(*ProgressDialog) != IDCONTINUE)
       {
         *answerFlags = NRequestMemoryAnswerFlags::k_Stop;

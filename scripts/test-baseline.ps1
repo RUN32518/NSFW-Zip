@@ -3,6 +3,10 @@
 param([string]$VisualStudioPath)
 
 $ErrorActionPreference = 'Stop'
+
+. "$PSScriptRoot\test-support.ps1"
+$testGuard=Enter-TestIsolation
+try {
 $root = Split-Path -Parent $PSScriptRoot
 $bin = Join-Path $root 'dist\7zip-26.06-x64'
 $exe = Join-Path $bin '7z.exe'
@@ -65,15 +69,20 @@ try {
         Invoke-BaselineCli x "plain.$ext" "-oout-$ext" -y
         Assert-Output "out-$ext\sample"
     }
+    New-TestCopy upstream "$work\isolated"
+    $bin="$work\isolated"
     $gui = Start-Process -FilePath "$bin\7zG.exe" -ArgumentList 'x plain.zip -ogui -y' -WorkingDirectory $work -WindowStyle Hidden -PassThru
     if (!$gui.WaitForExit(30000)) { $gui.Kill(); throw '7zG timed out' }
     if ($gui.ExitCode -ne 0) { throw "7zG failed: $($gui.ExitCode)" }
     Assert-Output 'gui\sample'
 
-    Copy-Item -LiteralPath "$root\tests\baseline-windows.cpp" -Destination $work
+    Copy-Item -LiteralPath "$root\tests\baseline-windows.cpp","$root\tests\fixture-path.h" -Destination $work
     & $env:ComSpec /d /c ('call "' + $vars + '" && cl /nologo /EHsc /W3 baseline-windows.cpp /link ole32.lib shell32.lib user32.lib uuid.lib')
     if ($LASTEXITCODE) { throw 'Windows smoke probe build failed' }
     & "$work\baseline-windows.exe" $bin "$work\plain.zip"
     if ($LASTEXITCODE) { throw 'Windows smoke probe failed' }
     Write-Output 'PASS baseline smoke tests'
 } finally { Pop-Location }
+} finally {
+    Exit-TestIsolation $testGuard
+}

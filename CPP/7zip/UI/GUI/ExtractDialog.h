@@ -11,7 +11,7 @@
 
 #include "../Common/ExtractMode.h"
 #ifdef NSFWZIP_PLANNER
-#include "../Common/PlanMode.h"
+#include "Inspect.h"
 #endif
 
 #include "../FileManager/DialogSize.h"
@@ -88,6 +88,7 @@ public:
   UString DirPath;
   UString ArcPath;
 #ifdef NSFWZIP_PLANNER
+  NPlan::PreviewOptions PreviewData;
   bool DeleteSource=false;
   bool CanDelete=false;
   NPlan::Mode PlanMode = NPlan::Ordinary;

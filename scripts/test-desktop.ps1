@@ -1,35 +1,29 @@
-# Run after build-desktop.ps1. Use the installed original or the phase 1 baseline.
+# UI tests use disposable binaries, including the upstream comparison.
 [CmdletBinding()]
-param([string]$Original = "$env:ProgramFiles\7-Zip", [string]$VisualStudioPath)
+param([string]$VisualStudioPath)
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\test-support.ps1"
+$testGuard=Enter-TestIsolation
+try {
 $root = Split-Path -Parent $PSScriptRoot
-$app = "$root\dist\NSFW-Zip-x64"
-$work = (Get-ChildItem "$root\build\desktop-*" -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName
-if (!$work -or !(Test-Path "$work\SHA256.csv")) { throw 'Build the current desktop sources first.' }
-foreach ($row in Import-Csv "$work\SHA256.csv") {
-    if ((Get-FileHash -LiteralPath "$app\$($row.File)").Hash -ne $row.Hash) {throw "Mismatched file: $($row.File)"}
-}
-if (!(Test-Path "$Original\7zFM.exe")) { $Original = "$root\dist\7zip-26.06-x64" }
-$Original = (Resolve-Path -LiteralPath $Original).Path
-Write-Host "Original $Original $( (Get-Item "$Original\7zFM.exe").VersionInfo.ProductVersion )"
+$test = "$root\build\window-test-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path $test | Out-Null
+$app="$test\app"
+$Original="$test\upstream"
+New-TestCopy portable $app
+New-TestCopy upstream $Original
 if (!$VisualStudioPath) {
     $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
     $VisualStudioPath = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 }
 $vars = Join-Path $VisualStudioPath 'VC\Auxiliary\Build\vcvars64.bat'
-$test = "$work\test-" + (Get-Date -Format 'HHmmss-fff')
-New-Item -ItemType Directory -Path $test | Out-Null
-Write-Host "Test directory $test"
-Push-Location "$work\CPP\7zip\UI\FileManager\x64"
+Invoke-RegistryProbe $vars desktop
+Assert-TestHostUnchanged $testGuard.Stamp
+Push-Location $test
 try {
-    $cl = 'call "' + $vars + '" && cl /nologo /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /MT /EHsc /Gy /I"'+$root+'" '
-    & $env:ComSpec /d /c ($cl + '"'+$root+'\tests\desktop-registry.cpp" RegistryAssociations.obj RegistryContextMenu.obj RegistryUtils.obj MyString.obj MyVector.obj IntToString.obj StringConvert.obj StringToInt.obj Registry.obj StdAfx.obj /link /OPT:REF oleaut32.lib advapi32.lib user32.lib')
-    if ($LASTEXITCODE) {throw 'Registry probe compile failed'}
-    & .\desktop-registry.exe "$app\NSFW-ZipShell.dll"
-    if ($LASTEXITCODE) {throw 'Registry probe failed'}
+    $cl = 'call "' + $vars + '" && cl /nologo /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /DNSFWZIP_PORTABLE /MT /EHsc /Gy /I"'+$root+'" '
     & $env:ComSpec /d /c ($cl + '"'+$root+'\tests\desktop-windows.cpp" /link shell32.lib ole32.lib uuid.lib user32.lib')
     if ($LASTEXITCODE) {throw 'Window probe compile failed'}
-    Copy-Item .\desktop-windows.exe $test
 } finally { Pop-Location }
 
 Push-Location $test
@@ -49,30 +43,11 @@ try {
     if (!$gui.WaitForExit(15000)) { $gui.Kill(); throw 'GUI extraction timeout' }
     if ($gui.ExitCode -or (Get-FileHash sample.txt).Hash -ne (Get-FileHash result\sample.txt).Hash) {throw 'Extraction failed'}
     Write-Host 'PASS ZIP from bundled CLI, GUI extraction and SHA-256 comparison'
-    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\NSFW-Zip')
-    $old = $key.GetValue('Lang')
-    # Keep generated paths and window positions out of the user's next session.
-    $fm = $key.CreateSubKey('FM')
-    $saved = @{}
-    $fields = 'PanelPath0','PanelPath1','FolderHistory','FolderShortcuts','Position','Panels','ListMode','FlatViewArc0','FlatViewArc1'
-    foreach ($field in $fields) {
-        if ($fm.GetValueNames() -contains $field) {
-            $saved[$field] = @{data=$fm.GetValue($field); kind=$fm.GetValueKind($field)}
-        }
-    }
-    try {
-        foreach ($lang in 'zh-cn','-') {
-            $key.SetValue('Lang',$lang)
-            & .\desktop-windows.exe $Original $app $archive $lang
-            if ($LASTEXITCODE) {throw "Window probe failed for $lang"}
-        }
-    } finally {
-        if ($null -eq $old) { $key.DeleteValue('Lang',$false) } else { $key.SetValue('Lang',$old) }
-        foreach ($field in $fields) {
-            if ($saved.ContainsKey($field)) { $fm.SetValue($field, $saved[$field].data, $saved[$field].kind) }
-            else { $fm.DeleteValue($field,$false) }
-        }
-        $fm.Close()
-        $key.Close()
+    foreach ($lang in 'zh-cn','-') {
+        python -B -X utf8 "$root\tests\isolation.py" language $app $lang
+        if ($LASTEXITCODE) {throw 'Cannot set private test language'}
+        & .\desktop-windows.exe $Original $app $archive $lang
+        if ($LASTEXITCODE) {throw "Window probe failed for $lang"}
     }
 } finally { Pop-Location }
+} finally {Exit-TestIsolation $testGuard}

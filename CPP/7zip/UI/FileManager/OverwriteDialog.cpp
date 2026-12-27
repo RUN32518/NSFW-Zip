@@ -14,6 +14,10 @@
 #include "FormatUtils.h"
 #include "LangUtils.h"
 #include "OverwriteDialog.h"
+#ifdef NSFWZIP_PLANNER
+#include "../GUI/InspectRes.h"
+#include "Desktop.h"
+#endif
 
 #include "PropertyNameRes.h"
 
@@ -244,6 +248,10 @@ bool COverwriteDialog::OnInit()
       IDI_OVERWRITE_NEW_FILE,
       IDI_OVERWRITE_NEW_FILE_2);
   NormalizePosition();
+#ifdef NSFWZIP_PLANNER
+  ShowItem_Bool(IDB_CONTENT_COMPARE,Compare!=NULL);
+  SetItemText(IDB_CONTENT_COMPARE,NDesk::Tr(L"比较文件内容",L"Compare contents"));
+#endif
 
   if (!ShowExtraButtons)
   {
@@ -276,6 +284,16 @@ bool COverwriteDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
 {
   switch (buttonID)
   {
+#ifdef NSFWZIP_PLANNER
+    case IDB_CONTENT_COMPARE:
+      if (Compare) {
+        FILETIME empty={};
+        Compare->Show(*this,OldFileInfo.Path,OldFileInfo.Time,OldFileInfo.Size,
+            NewFileInfo.Time_IsDefined ? NewFileInfo.Time : empty,
+            NewFileInfo.Size_IsDefined ? &NewFileInfo.Size : NULL);
+      }
+      return true;
+#endif
     case IDYES:
     case IDNO:
     case IDB_YES_TO_ALL:

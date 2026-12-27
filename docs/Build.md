@@ -30,7 +30,7 @@ GitHub 会根据标签生成 ZIP 和 tar.gz 源码下载链接。发布后请核
 
 ## 验证
 
-GUI 测试需要交互式 Windows 会话。建议使用独立测试账户，先关闭正在运行的副本。工作目录与合成数据在 `build`。大规模性能测试需要额外磁盘空间。首次使用 Python 3.14 x64 时在仓库根目录准备依赖。
+GUI 测试需要交互式 Windows 会话。串行运行，测试期间避免手动修改日常配置，以便判断本机配置是否发生意外变化。工作目录与合成数据在 `build`。大规模性能测试需要额外磁盘空间。首次使用 Python 3.14 x64 时在仓库根目录准备依赖。
 
 ```powershell
 python -m pip install --target build\fixtures-lib pyzipper==0.4.0 py7zr==1.1.4 psutil
@@ -41,33 +41,41 @@ Invoke-WebRequest -Uri $pkg.url -OutFile build\rarfile-4.2.tar.gz
 先运行一次完整构建。以下命令用新复制的便携程序及独立的配置文件验证解压、密码、删除、菜单与故障处理。遇到失败应停下并检查输出。未提供 RAR 样本时需单独记录跳过项。
 
 ```powershell
-$env:NSFW_TEST_PORTABLE = '1'
-try {
-    foreach ($test in 'extraction','credentials','encrypted-output') {
-        python -X utf8 "tests/test-$test.py"
-        if ($LASTEXITCODE) { throw "$test failed" }
-    }
-} finally {
-    Remove-Item Env:NSFW_TEST_PORTABLE -ErrorAction SilentlyContinue
+python -X utf8 tests/test-isolation.py
+if ($LASTEXITCODE) { throw 'Isolation checks failed' }
+foreach ($case in 'extraction','credentials','encrypted-output') {
+    python -X utf8 "tests/test-$case.py"
+    if ($LASTEXITCODE) { throw "$case failed" }
 }
-.\scripts\test-batch.ps1 -Portable
-.\scripts\test-batch.ps1 -Portable -Faults
+.\scripts\test-batch.ps1
+.\scripts\test-batch.ps1 -Faults
 ```
 
-故障测试仅改动副本。模拟磁盘空间不足、第二卷删除失败和回收站不可用。不要将故障构建用于日常文件。未指定便携模式的传统脚本会写入当前用户的测试设置，包括永久删除选项，只应在独立账户使用。
+故障测试仅改动副本。模拟磁盘空间不足、第二卷删除失败和回收站不可用。不要将故障构建用于日常文件。批量测试始终运行便携副本，保留旧参数 -Portable 兼容现有命令。不要设置 NSFW_APP 指向日常安装。缺少测试副本、隔离标记或配置文件无法创建时先排查隔离环境。
 
-完整 Git 仓库可从原版标签建立对照程序。桌面测试会打开中英文窗口并临时切换设置。安装测试将卸载记录、关联、开始菜单及密码样本重定向到隔离位置。测试中的安装程序仅用于该测试目录。测试版用隔离注册表中的标记模拟重启请求。打包脚本会检查预处理后的 NSIS 脚本，确保测试版不包含重启指令。
+从固定的 26.06 标签生成独立的对照程序，先编译基线，再编译专用测试界面。中英文窗口只切换副本的语言。安装测试将卸载记录、关联、开始菜单及密码样本重定向到隔离位置。测试中的安装程序仅用于该测试目录。测试版用隔离注册表中的标记模拟重启请求。打包脚本会检查预处理后的 NSIS 脚本，确保测试版不包含重启指令。
 
 ```powershell
 .\scripts\build-baseline.ps1 -WithResources
+.\scripts\build-test-upstream.ps1
 .\scripts\test-baseline.ps1
 .\scripts\test-release.ps1
 .\scripts\test-desktop.ps1
-.\scripts\test-desktop.ps1 -Original .\dist\7zip-26.06-x64
+.\scripts\test-desktop-tools.ps1
 python -X utf8 tests/benchmark-release.py
 ```
 
-插件测试另需 [上游 26.06 源码归档](https://github.com/ip7z/7zip/releases/tag/26.06) 中的 `7z2606-src.7z`，放在 `build` 后执行 `.\scripts\test-plugins.ps1`。脚本先验证固定哈希，再在临时目录编译测试格式及方法，测试插件不会打入发行包。
+运行 `.\scripts\test-plugins.ps1` 时优先验证 build 目录内的 7z2606-src.7z，缺少时使用相同版本的固定 Git 提交。两个版本都验证命令行，图形界面只运行专用便携副本。测试插件只出现在临时目录。
+
+### 1.2.0 升级到 1.3.0
+
+普通版和便携版均已重新构建后，可用本地保留的 1.2.0 正式安装包验证跨版本升级。将示例路径换成实际文件位置。
+
+```powershell
+.\scripts\test-release.ps1 -PreviousSetup 'D:\Releases\NSFW-Zip-v1.2.0-x64.exe'
+```
+
+脚本先核对旧安装包的固定 SHA-256，只解开其中的程序文件。两个版本用相同的安装脚本生成隔离向导，使用临时安装目录、独立测试注册表路径和模拟重启标记。旧扩展保持加载，升级后检查文件内容、卸载信息、关联、选项和模拟密码库。未指定旧包时只测当前版本的安装、修复及卸载。安装向导的查看器检测在加载用户配置前退出，便携程序用独立配置测试。不要直接运行正式安装包做无人值守验收。
 
 ## 预览测试
 

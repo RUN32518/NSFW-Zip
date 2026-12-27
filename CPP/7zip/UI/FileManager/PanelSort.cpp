@@ -273,10 +273,24 @@ void CPanel::SortItemsWithPropID(PROPID propID)
     }
   }
   SetSortRawStatus();
-  _listView.SortItems(CompareItems, (LPARAM)this);
+  SortListRows();
   _listView.EnsureVisible(_listView.GetFocusedItem(), false);
 }
 
+
+void CPanel::SortListRows()
+{
+  if (_listViewMode == 0)
+  {
+    // CompareItems reads the model. Icon labels are only needed after the
+    // final order is known, including when entering an adjacent archive.
+    CDisableNotify freeze(*this);
+    _listView.SortItems(CompareItems, (LPARAM)this);
+    _listView.InvalidateRect(NULL, true);
+  }
+  else
+    _listView.SortItems(CompareItems, (LPARAM)this);
+}
 
 void CPanel::OnColumnClick(LPNMLISTVIEW info)
 {

@@ -886,7 +886,7 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU menu, UINT pos, UINT first, U
     if (end>last-first+1) { _commandMap.Clear(); return 0; }
     HMENU target=l?(HMENU)nested:menu;
     UINT index=l?0:pos;
-    bool any=false,sep=false,lastPreview=false;
+    bool any=false,sep=false;
     for (unsigned i=0;i<level.size;i++)
     {
       const unsigned key=level.order[i];
@@ -904,18 +904,13 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU menu, UINT pos, UINT first, U
           continue;
         const bool zh=g_LangID.IsEqualTo_Ascii_NoCase("zh-cn");
         wchar_t summary[160];
-        const wchar_t *units[]={L"B",L"KB",L"MB",L"GB",L"TB"};
-        unsigned unit=0;
-        double bytes=(double)info.bytes;
-        while (unit<4 && bytes>=1024) {bytes/=1024;++unit;}
-        swprintf_s(summary,L"%s · %u %s · %.1f %s",NLayout::Label(NLayout::Preview,zh,UString()).Ptr(),
-            info.files,zh?L"个文件":L"files",bytes,units[unit]);
+        swprintf_s(summary,L"%s · %u %s",NLayout::Label(NLayout::Preview,zh,UString()).Ptr(),
+            info.files,zh?L"个文件":(info.files==1?L"file":L"files"));
         if (sep) InsertMenuW(target,index++,MF_BYPOSITION|MF_SEPARATOR,0,NULL);
         CCommandMapItem cmi;
         cmi.CommandInternalID=kOpen;
         cmi.Verb=l?"NSFWZip.SubPreview.0":"NSFWZip.Preview.0";
         cmi.UserString=summary;
-        if (info.more) cmi.UserString+=L"  …";
         if (!info.files && info.folders)
           cmi.UserString=zh?L"压缩文件预览 · 仅文件夹":L"Archive preview · Folders only";
         if (!info.files && !info.folders)
@@ -951,7 +946,7 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU menu, UINT pos, UINT first, U
         preview.dwTypeData=label.GetBuf();
         preview.wID=first+_commandMap.Size()-1;
         if (!InsertMenuItemW(target,index++,TRUE,&preview)) return RETURN_WIN32_LastError_AS_HRESULT();
-        lastPreview=any=true;
+        any=true;
         sep=false;
         continue;
       }
@@ -991,13 +986,13 @@ Z7_COMWF_B CZipContextMenu::QueryContextMenu(HMENU menu, UINT pos, UINT first, U
       if (!InsertMenuItemW(target,index++,TRUE,&mi)) return RETURN_WIN32_LastError_AS_HRESULT();
       if (at>=0) RemoveMenu(available,(UINT)at,MF_BYPOSITION);
       else cleanup.Disable();
-      lastPreview=false;
       sep=false;
       any=true;
     }
-    // Keep Explorer's "Open with" separate without doubling a system separator.
-    if (!l && lastPreview && (index>=(UINT)GetMenuItemCount(target) ||
-        !(GetMenuState(target,index,MF_BYPOSITION)&MF_SEPARATOR)))
+    // Separate the visible Explorer group regardless of the user's item order.
+    if (!l && any && !_isMenuForFM && !_dropMode &&
+        (index>=(UINT)GetMenuItemCount(target) ||
+         !(GetMenuState(target,index,MF_BYPOSITION)&MF_SEPARATOR)))
       InsertMenuW(target,index,MF_BYPOSITION|MF_SEPARATOR,0,NULL);
   }
   return (HRESULT)_commandMap.Size();

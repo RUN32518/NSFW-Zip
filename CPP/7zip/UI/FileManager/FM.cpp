@@ -4,6 +4,7 @@
 #include "StdAfx.h"
 #include "../../../Windows/PortableSettings.h"
 #include "Desktop.h"
+#include "ArchiveKeys.h"
 #include "../Common/ArchivePreview.h"
 
 #include "../../../Common/MyWindows.h"
@@ -201,6 +202,26 @@ static int g_StartCaptureMousePos;
 static int g_StartCaptureSplitterPos;
 
 CApp g_App;
+
+// Only the focused list in a disk archive owns these keys. The main
+// accelerator table would also consume them in edits and ordinary folders.
+static bool TranslateArchiveKey(const MSG &msg)
+{
+  if (msg.message!=WM_KEYDOWN && msg.message!=WM_SYSKEYDOWN) return false;
+  const NDesk::ArchiveKeys &keys=NDesk::archiveKeys;
+  if (!keys.Active(g_App.NumPanels) || !msg.hwnd || msg.wParam>255 ||
+      (::GetKeyState(VK_LWIN)&0x8000) || (::GetKeyState(VK_RWIN)&0x8000)) return false;
+  BYTE mod=0;
+  if (::GetKeyState(VK_CONTROL)&0x8000) mod|=HOTKEYF_CONTROL;
+  if (::GetKeyState(VK_MENU)&0x8000) mod|=HOTKEYF_ALT;
+  if (::GetKeyState(VK_SHIFT)&0x8000) mod|=HOTKEYF_SHIFT;
+  const WORD key=MAKEWORD(msg.wParam,mod);
+  if (!key || (key!=keys.previous && key!=keys.next) ||
+      !g_App.GetFocusedPanel().IsArchiveKeyTarget(msg.hwnd)) return false;
+  if (!(msg.lParam & (1L<<30)))
+    ::SendMessageW(g_HWND,WM_COMMAND,MAKEWPARAM(key==keys.previous?IDM_PREV_ARCHIVE:IDM_NEXT_ARCHIVE,1),0);
+  return true;
+}
 
 LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
 
@@ -769,6 +790,7 @@ static int WINAPI WinMain2(int nCmdShow)
   g_App.ReloadLangItems();
 
   MSG msg;
+  NDesk::archiveKeys.Load();
   if (!InitInstance (nCmdShow))
     return FALSE;
 
@@ -785,7 +807,7 @@ static int WINAPI WinMain2(int nCmdShow)
     HACCEL hAccels = LoadAcceleratorsW(g_hInstance, MAKEINTRESOURCEW(IDR_ACCELERATOR1));
     while (GetMessageW(&msg, NULL, 0, 0))
     {
-      if (TranslateAcceleratorW(g_HWND, hAccels, &msg) == 0)
+      if (!TranslateArchiveKey(msg) && TranslateAcceleratorW(g_HWND, hAccels, &msg) == 0)
       {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
@@ -798,7 +820,7 @@ static int WINAPI WinMain2(int nCmdShow)
     HACCEL hAccels = LoadAccelerators(g_hInstance, MAKEINTRESOURCE(IDR_ACCELERATOR1));
     while (GetMessage(&msg, NULL, 0, 0))
     {
-      if (TranslateAccelerator(g_HWND, hAccels, &msg) == 0)
+      if (!TranslateArchiveKey(msg) && TranslateAccelerator(g_HWND, hAccels, &msg) == 0)
       {
         // if (g_Hwnd != NULL || !IsDialogMessage(g_Hwnd, &msg))
         // if (!IsDialogMessage(g_Hwnd, &msg))

@@ -3,6 +3,7 @@
 
 #include "StdAfx.h"
 #include "Desktop.h"
+#include "ArchiveKeys.h"
 
 #include "../../../Windows/FileDir.h"
 #include "../../../Windows/Menu.h"
@@ -320,6 +321,20 @@ static void CopyMenu(HMENU srcMenuSpec, HMENU destMenuSpec)
 }
 
 
+static void UpdateArchiveMenu(HMENU view)
+{
+  const NDesk::ArchiveKeys &keys=NDesk::archiveKeys;
+  const bool active=keys.Active(g_App.NumPanels);
+  UString prev=NDesk::Tr(L"上一个压缩包",L"Previous archive");
+  UString next=NDesk::Tr(L"下一个压缩包",L"Next archive");
+  if (active) {
+    prev+=keys.Label(keys.previous);
+    next+=keys.Label(keys.next);
+  }
+  ModifyMenuW(view,IDM_PREV_ARCHIVE,MF_BYCOMMAND|MF_STRING,IDM_PREV_ARCHIVE,prev);
+  ModifyMenuW(view,IDM_NEXT_ARCHIVE,MF_BYCOMMAND|MF_STRING,IDM_NEXT_ARCHIVE,next);
+}
+
 /* use for (needResetMenu):
     false : for call from program window creation code
     true  : for another calls : (from Options language change)
@@ -371,6 +386,8 @@ void MyLoadMenu(bool needResetMenu)
   }
   #endif
 
+  HMENU view=::GetSubMenu(baseMenu,k_MenuIndex_View);
+  UpdateArchiveMenu(view);
   if (menuWasChanged)
     ::DrawMenuBar(hWnd);
 
@@ -431,6 +448,10 @@ void OnMenuActivating(HWND /* hWnd */, HMENU hMenu, int position)
         GetSortControlID(g_App.GetSortID()),
         MF_BYCOMMAND);
     
+    UpdateArchiveMenu(hMenu);
+    const UINT available=g_App.GetFocusedPanel().CanSwitchArchive()?MF_ENABLED:MF_GRAYED;
+    EnableMenuItem(hMenu,IDM_PREV_ARCHIVE,MF_BYCOMMAND|available);
+    EnableMenuItem(hMenu,IDM_NEXT_ARCHIVE,MF_BYCOMMAND|available);
     menu.CheckItemByID(IDM_VIEW_TWO_PANELS, g_App.NumPanels == 2);
     menu.CheckItemByID(IDM_VIEW_FLAT_VIEW, g_App.GetFlatMode());
     menu.CheckItemByID(IDM_VIEW_ARCHIVE_TOOLBAR, g_App.ShowArchiveToolbar);
@@ -887,6 +908,8 @@ bool OnMenuCommand(HWND hWnd, unsigned id)
     case IDM_VIEW_ARANGE_NO_SORT: g_App.SortItemsWithPropID(kpidNoProperty); break;
 
     case IDM_OPEN_ROOT_FOLDER:    g_App.OpenRootFolder(); break;
+    case IDM_PREV_ARCHIVE: g_App.GetFocusedPanel().SwitchArchive(-1); break;
+    case IDM_NEXT_ARCHIVE: g_App.GetFocusedPanel().SwitchArchive(1); break;
     case IDM_OPEN_PARENT_FOLDER:  g_App.OpenParentFolder(); break;
     case IDM_FOLDERS_HISTORY:     g_App.FoldersHistory(); break;
     case IDM_VIEW_FLAT_VIEW:      g_App.ChangeFlatMode(); break;

@@ -40,6 +40,9 @@ BEGIN
   PUSHBUTTON  "&No",          IDNO,              bx3, by1, bxs, bys
   PUSHBUTTON  "No to A&ll",   IDB_NO_TO_ALL,     bx2, by1, bxs, bys
   PUSHBUTTON  "&Cancel",      IDCANCEL, xs - m - bxs, by1, bxs, bys
+#ifdef IDB_CONTENT_COMPARE
+  PUSHBUTTON "Compare contents", IDB_CONTENT_COMPARE, m, by2, 84, bys
+#endif
 END
 
 

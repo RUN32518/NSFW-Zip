@@ -15,6 +15,8 @@ CFLAGS = $(CFLAGS) -DZ7_DEVICE_FILE
 GUI_OBJS = \
   $O\BatchView.obj \
   $O\Batch.obj \
+  $O\CompareContents.obj \
+  $O\PlanPreview.obj \
   $O\PlannedExtract.obj \
   $O\PlanConflict.obj \
   $O\BenchmarkDialog.obj \

@@ -2,6 +2,7 @@
 #pragma warning(push, 3)
 #include "PlanConflict.h"
 #include "PlanConflictRes.h"
+#include "InspectRes.h"
 
 namespace NPlan {
 static wstring Describe(const Info &info)
@@ -29,6 +30,8 @@ static INT_PTR CALLBACK DialogProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     Conflict &c = *reinterpret_cast<Conflict *>(lp);
     SetWindowLongPtrW(h, DWLP_USER, lp);
     SetWindowTextW(h, Text(L"NSFW-Zip - 名称冲突", L"NSFW-Zip - Name conflict"));
+    if (!c.compare) ShowWindow(GetDlgItem(h,IDB_CONTENT_COMPARE), SW_HIDE);
+    SetDlgItemTextW(h,IDB_CONTENT_COMPARE,Text(L"比较文件内容",L"Compare contents"));
     SetDlgItemTextW(h, IDC_PLAN_PATH, c.path.c_str());
     wstring details;
     if (c.mismatch)
@@ -65,6 +68,10 @@ static INT_PTR CALLBACK DialogProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
   if (!c) return FALSE;
   switch (LOWORD(wp))
   {
+    case IDB_CONTENT_COMPARE:
+      if (c->compare) c->compare->Show(h,c->path.c_str(),c->existing.time,c->existing.size,
+          c->incoming.time,c->incoming.known ? &c->incoming.size : NULL);
+      return TRUE;
     case IDCANCEL: EndDialog(h, 0); return TRUE;
     case IDC_PLAN_REPLACE: if (c->mismatch) return TRUE; c->choice = Replace; break;
     case IDC_PLAN_SKIP: c->choice = Skip; break;
@@ -85,10 +92,10 @@ static INT_PTR CALLBACK DialogProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
   return TRUE;
 }
 
-void Conflict::Show()
+void Conflict::Show(HWND owner)
 {
   if (DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_PLAN_CONFLICT),
-      NULL, DialogProc, (LPARAM)this) != 1)
+      owner, DialogProc, (LPARAM)this) != 1)
     choice = Cancel;
 }
 }

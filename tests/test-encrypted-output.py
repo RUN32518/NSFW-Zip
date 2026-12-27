@@ -39,6 +39,14 @@ def check(case,actions,expected,src=archive,existing=True,mode="-aoa",ok=True):
     p=subprocess.Popen([gui,"x",mode,"-o"+str(dest),src],cwd=OUT)
     end=time.monotonic()+10
     seen=[]
+    def submit(dialog, button=1):
+        # click posts asynchronously. A busy desktop may still enumerate the
+        # same dialog on the next poll. Wait for this specific window to close
+        # before consuming the next expected action, including a real retry.
+        click(dialog,button)
+        while user.IsWindowVisible(dialog) and p.poll() is None:
+            if time.monotonic()>end: raise TimeoutError((case,seen))
+            time.sleep(.005)
     try:
         while p.poll() is None:
             time.sleep(.045)
@@ -51,22 +59,22 @@ def check(case,actions,expected,src=archive,existing=True,mode="-aoa",ok=True):
                     assert (target.read_bytes()==old if existing else not target.exists()),case
                     act=actions.pop(0)
                     if act=="cancel":
-                        click(w,2)
+                        submit(w,2)
                     elif act=="stop":
                         assert list(dest.glob(".nsz-*.tmp"))
                         p.kill()
                         p.wait()
                         break
                     elif act=="skip":
-                        click(w,6311)
+                        submit(w,6311)
                     else:
                         if act=="race": target.write_bytes(old)
                         put(get(w,120),{"good":secret,"race":secret,"bad":second,"next":second}[act])
-                        click(w)
+                        submit(w)
                 elif get(w,3505) and get(w,440):
                     seen.append("conflict")
                     assert actions and actions.pop(0)=="yes",(case,seen)
-                    click(w,6)
+                    submit(w,6)
                 elif get(w,2) and any(x in label(get(w,2)) for x in ("Close","关闭")):
                     seen.append("completion")
                     user.PostMessageW(w,16,0,0)

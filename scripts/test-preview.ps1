@@ -2,6 +2,10 @@
 [CmdletBinding()]
 param([string]$VisualStudioPath)
 $ErrorActionPreference = 'Stop'
+
+. "$PSScriptRoot\test-support.ps1"
+$testGuard=Enter-TestIsolation
+try {
 $root = Split-Path -Parent $PSScriptRoot
 if (!$VisualStudioPath) {
     $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -38,6 +42,8 @@ try {
     if ($LASTEXITCODE) { throw 'Shell probe compilation failed' }
     & $env:ComSpec /d /c ('call "' + $vars + '" && cl /nologo /EHsc /utf-8 /DPREVIEW_VIEWER_STUB /Fo:"'+$work+'\viewer.obj" /Fe:"'+$work+'\viewer.exe" tests\preview-engine.cpp')
     if ($LASTEXITCODE) { throw 'Viewer probe compilation failed' }
+    $env:NSFW_PREVIEW_ENGINE=(Get-FileHash -LiteralPath $engine).Hash
+    $env:NSFW_PREVIEW_VIEWER=(Get-FileHash -LiteralPath "$work\viewer.exe").Hash
     python -X utf8 tests/test-preview.py $engine "$work\viewer.exe"
     if ($LASTEXITCODE) { throw 'Preview tests failed' }
     python -X utf8 tests/test-thumbnails.py
@@ -45,3 +51,6 @@ try {
     python -X utf8 tests/test-thumbnails.py $engine
     if ($LASTEXITCODE) { throw 'Image double-click test failed' }
 } finally { Pop-Location }
+} finally {
+    Exit-TestIsolation $testGuard
+}

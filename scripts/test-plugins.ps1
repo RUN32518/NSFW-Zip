@@ -3,14 +3,27 @@
 [CmdletBinding()]
 param([string]$SourceArchive)
 $ErrorActionPreference='Stop'
+
+. "$PSScriptRoot\test-support.ps1"
+$testGuard=Enter-TestIsolation
+try {
 $root=Split-Path -Parent $PSScriptRoot
-if (!$SourceArchive) { $SourceArchive="$root\build\7z2606-src.7z" }
-if ((Get-FileHash $SourceArchive).Hash -ne 'e0364d39e8208557d939472c9a12d02ed1c12f45ca402e3b408bcaa63b36dd93') {
-    throw 'Use the pinned 7-Zip 26.06 upstream source archive.'
-}
 $work="$root\build\plugins-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path $work | Out-Null
 Write-Host "Plugin lab $work"
-& "$root\dist\NSFW-Zip-x64\7z.exe" x $SourceArchive "-o$work" -y | Out-Null
+if (!$SourceArchive -and !(Test-Path -LiteralPath "$root\build\7z2606-src.7z")) {
+    $rev='d3296e39e1f1f92c7b41c0c3848e65640428d42d'
+    if ((git -C $root rev-parse --verify '26.06^{commit}') -ne $rev) {throw 'Expected pinned 26.06 sources'}
+    git -C $root archive --format=tar "--output=$work\src.tar" $rev CPP C Asm
+    if ($LASTEXITCODE) { throw 'Cannot export upstream' }
+    tar.exe -C $work -xf "$work\src.tar"
+} else {
+    if (!$SourceArchive) { $SourceArchive="$root\build\7z2606-src.7z" }
+    if ((Get-FileHash -LiteralPath $SourceArchive).Hash -ne 'e0364d39e8208557d939472c9a12d02ed1c12f45ca402e3b408bcaa63b36dd93') {
+        throw 'Use the pinned 7-Zip 26.06 upstream source archive.'
+    }
+    & "$root\dist\NSFW-Zip-x64\7z.exe" x $SourceArchive "-o$work" -y | Out-Null
+}
 if ($LASTEXITCODE) {throw "Cannot stage source"}
 $vswhere=Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
 $vs=& $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -29,8 +42,14 @@ try {
 foreach ($flavor in "NSFW-Zip-x64","NSFW-Zip-x64-Portable") {
     $homeDir="$work\$flavor"
     New-Item -ItemType Directory -Path $homeDir | Out-Null
-    foreach ($file in "NSFW-Zip.exe","NSFW-ZipG.exe","7z.exe","7z.dll") {
+    foreach ($file in '7z.exe','7z.dll') {
         Copy-Item -LiteralPath "$root\dist\$flavor\$file" -Destination $homeDir
+    }
+    if ($flavor -eq 'NSFW-Zip-x64-Portable') {
+        New-TestCopy portable "$work\gui"
+        foreach ($file in 'NSFW-Zip.exe','NSFW-ZipG.exe') {
+            Copy-Item -LiteralPath "$work\gui\$file" -Destination $homeDir
+        }
     }
     foreach ($type in "Codecs","Formats") {
         $plugin=New-Item -ItemType Directory -Path "$homeDir\$type"
@@ -49,11 +68,20 @@ foreach ($flavor in "NSFW-Zip-x64","NSFW-Zip-x64-Portable") {
             if ($LASTEXITCODE -or !($detail -match 'LabCopy')) {throw 'Test archive method not verified'}
             & $cli t -tLab7z $zip | Out-Null
             if ($LASTEXITCODE) {throw 'External decoder test failed'}
+            if ($flavor -ne 'NSFW-Zip-x64-Portable') {
+                Write-Host "PASS $flavor $type console codec and format"
+                continue
+            }
             $p=Start-Process -FilePath "$homeDir\NSFW-ZipG.exe" -ArgumentList "--auto $zip --output $type-out" -WindowStyle Hidden -WorkingDirectory $homeDir -PassThru
             if (!$p.WaitForExit(10000)) {$p.Kill(); throw 'GUI plugin test timed out'}
             if ($p.ExitCode -or (Get-FileHash $infile).Hash -ne (Get-FileHash "$type-out\$infile").Hash) {throw 'GUI plugin output mismatch'}
             Write-Host "PASS $flavor $type external method, format, auto extraction and SHA-256"
-        } finally {Pop-Location}
-        Remove-Item -LiteralPath "$plugin\Lab.dll"
+        } finally {
+            Pop-Location
+            Remove-Item -LiteralPath "$plugin\Lab.dll"
+        }
     }
+}
+} finally {
+    Exit-TestIsolation $testGuard
 }

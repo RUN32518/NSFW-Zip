@@ -1,5 +1,6 @@
 // Load the unregistered DLL directly, and test the archive selection in memory.
 #include <windows.h>
+#include "fixture-path.h"
 #include <shlobj.h>
 #include <wrl/client.h>
 #include <cstdio>
@@ -96,7 +97,7 @@ static void TestFileManager(const std::wstring &folder, const wchar_t *archive) 
 }
 
 int wmain(int argc, wchar_t **argv) {
-    if (argc != 3) return 2;
+    if (argc != 3 || !IsTestCopy(argv[1], L"upstream")) return 2;
     Check(OleInitialize(nullptr), "OleInitialize");
     TestMenu(argv[1], argv[2]);
     OleUninitialize();

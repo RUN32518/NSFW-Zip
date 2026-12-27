@@ -20,6 +20,7 @@
 #include "../FileManager/resourceGui.h"
 
 #include "ExtractDialog.h"
+#include "InspectRes.h"
 #include "../FileManager/Desktop.h"
 #include "ExtractDialogRes.h"
 #include "ExtractRes.h"
@@ -241,6 +242,11 @@ bool CExtractDialog::OnInit()
   CheckButton(6366,CanDelete && DeleteSource);
   EnableItem(6366,CanDelete);
   EnableItem(IDC_PLAN_MODE,CanDelete);
+  SetItemText(IDB_PLAN_PREVIEW,zh ? L"预览..." : L"Preview...");
+  EnableItem(IDB_PLAN_PREVIEW,CanDelete);
+  SetItemText(IDB_CLEAN_ONCE,zh ? L"本次重命名解压过滤系统元数据" : L"Filter system metadata for this rename extraction");
+  CheckButton(IDB_CLEAN_ONCE,PreviewData.clean);
+  EnableItem(IDB_CLEAN_ONCE,false);
   SetItemText(IDT_PLAN_MODE, zh ? L"解压方式：" : L"Extraction mode:");
   _mode.Attach(GetItem(IDC_PLAN_MODE));
   _mode.AddString(zh ? L"普通解压" : L"Normal Extract");
@@ -282,6 +288,41 @@ bool CExtractDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
 {
   switch (buttonID)
   {
+#ifdef NSFWZIP_PLANNER
+    case IDB_PLAN_PREVIEW:
+    {
+      if (!CanDelete) return true;
+      NPlan::PreviewOptions &p = PreviewData;
+      p.mode=(NPlan::Mode)_mode.GetCurSel();
+      p.clean=IsButtonCheckedBool(IDB_CLEAN_ONCE);
+      p.fileCP=NDesk::SelectedCP(GetItem(IDC_FILE_CP));
+      p.passwordCP=NDesk::SelectedCP(GetItem(IDC_PASSWORD_CP));
+      p.noPaths=_pathMode.GetCurSel()==1;
+      p.eliminate=_pathMode.GetCurSel()!=2 && IsButtonCheckedBool(IDX_EXTRACT_ELIM_DUP);
+      _path.GetText(p.base);
+      p.suffix.Empty();
+      p.originalBase.Empty();
+      p.suggestedBase.Empty();
+      if (!_info.SplitDest.Val) {
+        p.originalBase=DirPath;
+        UString leaf;
+        SplitPathToParts_Smart(DirPath,p.suggestedBase,leaf);
+      }
+      if (IsButtonCheckedBool(IDX_EXTRACT_NAME_ENABLE)) _pathName.GetText(p.suffix);
+      p.suffix.Trim();
+      _passwordControl.GetText(p.password);
+      const bool apply=NPlan::Preview(*this,p);
+      p.password.Wipe_and_Empty();
+      if (apply) {
+        _mode.SetCurSel((int)p.mode);
+        OnCommand(CBN_SELCHANGE,IDC_PLAN_MODE,0);
+        _path.SetCurSel(-1);
+        _path.SetText(p.base);
+        CheckButton(IDB_CLEAN_ONCE,p.clean);
+      }
+      return true;
+    }
+#endif
     case IDB_EXTRACT_SET_PATH:
       OnButtonSetPath();
       return true;
@@ -318,6 +359,7 @@ bool CExtractDialog::OnCommand(unsigned code, unsigned id, LPARAM param)
   if (id==IDC_PICK_PASSWORD) { NDesk::PickPassword(*this,GetItem(IDE_EXTRACT_PASSWORD)); return true; }
   if (id == IDC_PLAN_MODE && code == CBN_SELCHANGE)
   {
+    EnableItem(IDB_CLEAN_ONCE,_mode.GetCurSel()>=NPlan::Rename);
     const bool ordinary = _mode.GetCurSel() == 0;
     if (_ordinary == ordinary)
       return true;
@@ -379,6 +421,7 @@ void AddUniqueString(UStringVector &list, const UString &s)
 void CExtractDialog::OnOK()
 {
 #ifdef NSFWZIP_PLANNER
+  PreviewData.clean=IsButtonCheckedBool(IDB_CLEAN_ONCE);
   DeleteSource=CanDelete && IsButtonCheckedBool(6366);
   PlanMode = CanDelete ? (NPlan::Mode)_mode.GetCurSel() : NPlan::Ordinary;
   NDesk::fileCP=NDesk::SelectedCP(GetItem(IDC_FILE_CP));

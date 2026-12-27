@@ -71,6 +71,9 @@ Page custom Options OptionsLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\NSFW-Zip.exe"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
+!ifdef LAB
+  !define MUI_FINISHPAGE_RUN_FUNCTION LabLaunch
+!endif
 !define MUI_FINISHPAGE_TEXT "$(SetupDone)$ShellHint"
 ; Use a second native checkbox. Disable MUI's independent reboot path.
 !define MUI_FINISHPAGE_NOREBOOTSUPPORT
@@ -162,6 +165,13 @@ Function .onRebootFailed
 FunctionEnd
 !endif
 
+!ifdef LAB
+Function LabLaunch
+  ; The wizard must never launch an installed-profile File Manager.
+  WriteRegDWORD HKCU "${REG}" "LaunchRequested" 1
+FunctionEnd
+!endif
+
 Function .onInit
   SetRegView 64
   SetShellVarContext current
@@ -185,6 +195,10 @@ Function .onInit
 FunctionEnd
 
 Function CheckFolder
+  !ifdef LAB
+    StrCmp $INSTDIR "${WORK}\Installed" +2
+    Abort
+  !endif
   StrLen $0 $INSTDIR
   ${If} $0 < 4
   ${OrIf} $0 > 200
@@ -244,7 +258,9 @@ Function None
 FunctionEnd
 Function Defaults
   Pop $0
-  ExecShell "open" "ms-settings:defaultapps"
+  !ifndef LAB
+    ExecShell "open" "ms-settings:defaultapps"
+  !endif
 FunctionEnd
 Function Options
   !insertmacro MUI_HEADER_TEXT "$(OptionsTitle)" "$(OptionsNote)"
@@ -561,6 +577,10 @@ Section "NSFW-Zip"
 SectionEnd
 
 Function un.onInit
+  !ifdef LAB
+    StrCmp $INSTDIR "${WORK}\Installed" +2
+    Abort
+  !endif
   SetRegView 64
   SetShellVarContext current
   ReadRegStr $0 HKCU "${ARP}" "Language"

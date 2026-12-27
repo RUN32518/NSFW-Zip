@@ -7,6 +7,9 @@
 
 #include "DialogSize.h"
 #include "OverwriteDialogRes.h"
+#ifdef NSFWZIP_PLANNER
+#include "../GUI/Inspect.h"
+#endif
 
 namespace NOverwriteDialog
 {
@@ -69,6 +72,9 @@ class COverwriteDialog: public NWindows::NControl::CModalDialog
   void ReduceString(UString &s);
 
 public:
+#ifdef NSFWZIP_PLANNER
+  NPlan::CompareSource *Compare = NULL;
+#endif
   bool ShowExtraButtons;
   bool DefaultButton_is_NO;
   NOverwriteDialog::CFileInfo OldFileInfo;

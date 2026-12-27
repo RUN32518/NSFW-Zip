@@ -15,6 +15,8 @@
 #include "../../../Common/AutoPtr.h"
 #include "../../../Common/ComTry.h"
 #include "../Agent/Agent.h"
+#include "../../../Windows/FileDir.h"
+#include "../../../Windows/PropVariant.h"
 #include "ImagePreview.h"
 #include "Desktop.h"
 
@@ -200,9 +202,10 @@ struct Pipeline {
   std::deque<Job> ready;
   std::atomic<bool> cancel{false},stop{false};
   bool busy=false;
+  unsigned readyLimit=16;
   void Publish(Job &job) {
     std::unique_lock<std::mutex> guard(mutex);
-    wake.wait(guard,[this]{return cancel || ready.size()<16;});
+    wake.wait(guard,[this]{return cancel || ready.size()<readyLimit;});
     if (!cancel) ready.push_back(std::move(job));
   }
 };
@@ -300,7 +303,7 @@ struct CThumbnailState {
   std::map<int,int> icons;
   std::vector<unsigned> cached;
   Pipeline pipe;
-  bool attached=false, settled=false;
+  bool attached=false, settled=false, solid=false;
   DWORD hiddenAt=0;
   int first=-1,last=-1,step=0;
   unsigned capacity=0;
@@ -350,7 +353,16 @@ struct CThumbnailState {
         IID_IWICImagingFactory,(void **)&cb->factory))) return;
     CAgent *agent=new CAgent;
     CMyComPtr<IInFolderArchive> owner=agent;
-    if (owner->Open(NULL,path,L"",NULL,cb)!=S_OK || pipe.stop) return;
+    // Supply the same volume resolver as the main panel, with no interactive UI.
+    FString prefix,leaf;
+    if (!NFile::NDir::GetFullPathAndSplit(us2fs(path),prefix,leaf)) return;
+    COpenCallbackImp *volumes=new COpenCallbackImp;
+    CMyComPtr<IArchiveOpenCallback> open=volumes;
+    if (volumes->Init2(prefix,leaf)!=S_OK) return;
+    volumes->ReOpenCallback=cb;
+    const HRESULT hr=owner->Open(NULL,path,L"",NULL,open);
+    volumes->ReOpenCallback=NULL;
+    if (hr!=S_OK || pipe.stop) return;
     cb->cancel=&pipe.cancel;
     IInArchive *arc=agent->GetArchive();
     UInt32 count=0;
@@ -470,6 +482,7 @@ void CPanel::StopThumbnails(bool retain)
   s->Interrupt(!retain);
   if (s->attached && ::IsWindow(_listView)) {
     _listView.SetRedraw(false);
+    CDisableNotify freeze(*this);
     _listView.SetImageList(s->system,LVSIL_NORMAL);
     ListView_SetIconSpacing((HWND)_listView,LOWORD(s->spacing),HIWORD(s->spacing));
     const int count=ListView_GetItemCount((HWND)_listView);
@@ -517,10 +530,14 @@ void CPanel::StartThumbnails()
       if (!link.IsVirtual && !link.FilePath.IsEmpty() &&
           _folder->QueryInterface(IID_IArchiveFolderInternal,(void **)&fresh.internal)==S_OK &&
           fresh.internal && fresh.internal->GetAgentFolder(&fresh.folder)==S_OK && fresh.folder) {
+        IInArchive *arc=fresh.folder->_agentSpec->GetArchive();
+        NCOM::CPropVariant solid;
+        fresh.solid=arc && arc->GetArchiveProperty(kpidSolid,&solid)==S_OK &&
+            solid.vt==VT_BOOL && solid.boolVal!=VARIANT_FALSE;
         fresh.path=fs2us(link.FilePath);
         fresh.unlocked=link.UsePassword;
         if (fresh.unlocked) fresh.password=link.Password;
-        fresh.names=NDesk::fileCP?NDesk::fileCP:NDesk::detected;
+        fresh.names=link.Encoding;
         fresh.passwords=NDesk::passwordCP;
       }
     }
@@ -528,6 +545,10 @@ void CPanel::StartThumbnails()
     fresh.side=MulDiv((int)_zoom,IconSize(),16);
     const unsigned slots=_zoom<=32?4096u:kMaxSlots;
     fresh.capacity=(std::min)(slots,(unsigned)((80u<<20)/(4*fresh.side*fresh.side)));
+    // Allow the preceding page to pass through the worker without waiting
+    // for multiple UI timer ticks. Bound extra queued pixels to 4 MiB.
+    if (fresh.solid)
+      fresh.pipe.readyLimit=(std::max)(16u,(std::min)(64u,(4u<<20)/(4*fresh.side*fresh.side)));
     fresh.list=ImageList_Create(fresh.side,fresh.side,ILC_COLOR32,8,8);
     if (!fresh.list) return;
     _thumbs=holder.release();
@@ -551,6 +572,7 @@ void CPanel::StartThumbnails()
     ListView_SetItem((HWND)_listView,&item);
   }
   s.system=ListView_GetImageList((HWND)_listView,LVSIL_NORMAL);
+  CDisableNotify freeze(*this);
   _listView.SetImageList(s.list,LVSIL_NORMAL);
   const int cell=(std::max)(5*IconSize(),s.side+2*IconSize());
   s.spacing=(DWORD)ListView_SetIconSpacing((HWND)_listView,cell,s.step);
@@ -632,15 +654,19 @@ void CPanel::UpdateThumbnails()
   std::vector<Job> jobs;
   const int page=last-first;
   const unsigned limit=(std::min)(s->capacity,(unsigned)(3*page));
+  UInt32 low=0,high=0;
+  bool combine=false;
   auto request=[&](int row,bool visible) {
     const unsigned index=GetRealItemIndex(row);
     if (index==kParentIndex || index>=s->items.size()-1) return;
     auto &entry=s->items[index];
     if (visible) entry.age=++s->clock;
     if (entry.requested) return;
-    entry.requested=true;
-    if (!IsPreviewImage(GetItemName(index))) return;
+    if (!IsPreviewImage(GetItemName(index))) { entry.requested=true; return; }
     const int real=s->folder->GetRealIndex(index);
+    if (combine && (high-low>(UInt32)page*2 ||
+        (Int64)real+page<low || (Int64)real>(Int64)high+page)) return;
+    entry.requested=true;
     bool encrypted=false;
     if (real<0 || Archive_GetItemBoolProp(s->folder->_agentSpec->GetArchive(),
         (UInt32)real,kpidEncrypted,encrypted)!=S_OK) return;
@@ -648,9 +674,18 @@ void CPanel::UpdateThumbnails()
     else jobs.push_back(Job{(UInt32)real,index,{}});
   };
   for (int row=first;row<last && (unsigned)(row-first)<limit;row++) request(row,true);
-  // Prioritise the visible page over read-ahead. Never prefetch enough
-  // images to displace the visible page from the memory budget.
-  if (jobs.empty() && limit>(unsigned)page) {
+  // A separate read-ahead request replays the solid block from the start.
+  // Include nearby indices in the same sorted extraction. Distant rows
+  // (e.g. sorted by size) still wait for the visible page.
+  if ((jobs.empty() || s->solid) && limit>(unsigned)page) {
+    if (!jobs.empty()) {
+      combine=true;
+      low=high=jobs.front().real;
+      for (const auto &job:jobs) {
+        low=(std::min)(low,job.real);
+        high=(std::max)(high,job.real);
+      }
+    }
     unsigned remaining=limit-(unsigned)page;
     for (int i=0;i<page && remaining;i++) {
       if (last+i<count) { request(last+i,false); --remaining; }

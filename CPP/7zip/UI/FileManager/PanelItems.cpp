@@ -900,7 +900,7 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
   Print_OnNotify("after SetFocusedSelectedItem");
   // OutputDebugStringA("Sort before");
   SetSortRawStatus();
-  _listView.SortItems(CompareItems, (LPARAM)this);
+  SortListRows();
   // OutputDebugStringA("=== Sort after");
   Print_OnNotify("after  Sort");
 

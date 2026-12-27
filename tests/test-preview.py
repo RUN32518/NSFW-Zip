@@ -1,5 +1,6 @@
 """Probe the portable shell extension with generated fixtures and a private hive."""
 import ctypes
+import isolation
 import mmap
 import uuid
 import os
@@ -19,12 +20,10 @@ REG = ctypes.windll.advapi32
 
 
 def run(lab):
-    app = Path(shutil.copytree(ROOT / 'dist/NSFW-Zip-x64-Portable', lab / 'app',
-                               ignore=shutil.ignore_patterns('Config')))
-    config = app / 'Config'
-    config.mkdir()
+    app = isolation.copy_portable(lab/'app')
+    config = app/'Config'
 
-    def configure(enabled, language='zh-cn', layout=None, tree=0, limit=6):
+    def configure(enabled, language='zh-cn', layout=None, tree=0, limit=6, icons=None):
         hive = ctypes.c_void_p()
         status = REG.RegLoadAppKeyW(str(config / 'Settings.dat'), ctypes.byref(hive),
                                     winreg.KEY_ALL_ACCESS, 0, 0)
@@ -40,16 +39,24 @@ def run(lab):
                     winreg.SetValueEx(key, 'MenuPreview', 0, winreg.REG_DWORD, enabled)
                 if layout is not None:
                     winreg.SetValueEx(key, 'MenuLayout1', 0, winreg.REG_BINARY, layout)
-                with winreg.CreateKey(key, 'Options') as options:
-                    winreg.SetValueEx(options, 'MenuIcons', 0, winreg.REG_DWORD, 1)
+                if icons is not None:
+                    with winreg.CreateKey(key, 'Options') as options:
+                        if icons == 'reset':
+                            winreg.DeleteValue(options, 'MenuIcons')
+                        else:
+                            winreg.SetValueEx(options, 'MenuIcons', 0, winreg.REG_DWORD, icons)
         finally:
             REG.RegCloseKey(hive)
 
-    def menu(path, raw=False):
+    def probe(path, *args):
         before = path.read_bytes()
-        result = subprocess.check_output([PROBE, app / 'NSFW-ZipShell.dll', path,
-                                          '--check-logo'], encoding='utf-8', timeout=5)
+        result = subprocess.check_output([PROBE, app / 'NSFW-ZipShell.dll', path, *args],
+                                         encoding='utf-8', timeout=5)
         assert before == path.read_bytes()
+        return result
+
+    def menu(path, raw=False, icons=True):
+        result = probe(path, '--check-logo' if icons else '--check-no-icons')
         assert 'NSFWZipOpen' in result, result
         if raw:
             return result.splitlines()
@@ -76,6 +83,19 @@ def run(lab):
 
     configure(None, tree=None, limit=None)
     pictures = make('测试', ['10.bmp', '2.bmp', '1.bmp', 'nested/5.bmp', '说明.txt'])
+    # Fresh profile and reset with an existing Options key both lack MenuIcons.
+    caption = '压缩文件预览 · 5 个文件'
+    assert menu(pictures)[0] == caption
+    configure(1, icons=0)
+    assert menu(pictures, icons=False)[0] == caption
+    configure(1, icons=1)
+    assert menu(pictures)[0] == caption
+    configure(1, icons='reset', tree=1)
+    assert menu(pictures)[0] == caption
+    grouped = make('nested-33', [f'vpatch/vpatch_{i}/item.bmp' for i in range(33)])
+    limited = menu(grouped)
+    assert limited[0] == '压缩文件预览 · 33 个文件' and len(limited) == 7, limited
+    print('PASS fresh icons, explicit off/on and reset', limited[0])
     # Each round uses a new context menu inside the same DLL host.
     # Disable only our disposable helper, then change the synthetic archive.
     def cache(mode):
@@ -143,7 +163,7 @@ def run(lab):
     assert tree[1:3] == ['nested', '  5.bmp'] and len(tree) == 7, tree
     configure(1, tree=1, limit=3)
     tree = menu(make('tree', ['A/B/20.bmp', 'A/B/1.bmp', 'A/C/', 'Z.txt']))
-    assert tree[1:] == ['A', '  B', 'Z.txt'] and '…' in tree[0], tree
+    assert tree[1:] == ['A', '  B', 'Z.txt'] and tree[0] == '压缩文件预览 · 3 个文件', tree
     configure(1, tree=1, limit=6)
     tree = menu(lab / 'tree.zip')
     assert tree[1:] == ['A', '  B', '    1.bmp', '    20.bmp', '  C', 'Z.txt'], tree
@@ -175,12 +195,12 @@ def run(lab):
     configure(None)
     rows = menu(pictures)
     print(rows)
-    assert rows[0].startswith('压缩文件预览 · 5 个文件') and '232.0 B' in rows[0]
+    assert rows[0] == caption
     assert rows[1:] == ['nested', '1.bmp', '2.bmp', '10.bmp', '说明.txt']
     one = menu(make('single', ['作品/', '作品/10.bmp', '作品/2.bmp']))
     assert one[1:] == ['作品\\2.bmp', '作品\\10.bmp'], one
     many = menu(make('many', [f'{n}.bmp' for n in range(11, 0, -1)]))
-    assert '11 个文件' in many[0] and '…' in many[0]
+    assert many[0] == '压缩文件预览 · 11 个文件'
     assert many[1:] == [f'{n}.bmp' for n in range(1, 7)], many
     assert menu(make('empty', [])) == ['空压缩包']
     assert '仅文件夹' in menu(make('dirs', ['a/', 'b/']))[0]
@@ -199,7 +219,8 @@ def run(lab):
     configure(0)
     assert not menu(pictures)
     configure(1, 'en')
-    assert 'Archive preview' in menu(pictures)[0]
+    assert menu(pictures)[0] == 'Archive preview · 5 files'
+    assert menu(make('one-file', ['a.bmp']))[0] == 'Archive preview · 1 file'
     configure(1)
     names = menu(make('long-photo', ['新建文件夹/', 'LongPhoto' + 'a' * 80 + '.jpg']))
     assert names[1] == '新建文件夹' and names[2].endswith('…')
@@ -224,18 +245,40 @@ def run(lab):
     configure(0, layout=level([26], [26]) + child)
     entries = menu(pictures, True)
     assert not any('|NSFWZip.Preview.' in row for row in entries)
-    assert '|NSFWZip.SubPreview.0' in entries[1] and entries[-1].endswith('|NSFWZipOpen'), entries
+    assert entries[1] == '0|--|' and '|NSFWZip.SubPreview.0' in entries[2], entries
+    assert entries[-1].endswith('|NSFWZipOpen'), entries
     configure(0, layout=level([26,27], [27,254,26]) + child)
     entries = menu(pictures, True)
     assert '|NSFWZip.Preview.0' in entries[0] and 'Portable' in entries[2], entries
     assert sum('Preview.' in row for row in entries)==2
     configure(1, layout=level([26], [26]) + level([16], [16], True))
     assert not any('Preview.' in row for row in menu(pictures, True))
+    # Preview first, quick extraction, then the submenu, as in a customized Explorer menu.
+    configure(1, layout=level([27, 11, 26], [27, 254, 11, 26]) + child)
+    entries = menu(pictures, True)
+    assert '|NSFWZip.Preview.0' in entries[0] and entries[1] == '0|--|', entries
+    assert entries[2].endswith('|NSFWZip.Extract.11') and 'Portable' in entries[3], entries
+    assert entries[4] == '0|--|' and entries[5].startswith('1|'), entries
+    assert probe(pictures, '--existing-separator').splitlines() == entries
+    # No submenu or preview. Trailing user separators cannot duplicate the boundary.
+    configure(0, layout=level([11, 12], [11, 12, 254, 254]) + child)
+    quick = probe(pictures).splitlines()
+    assert [r.split('|')[-1] for r in quick] == ['NSFWZip.Extract.11', 'NSFWZip.Extract.12', ''], quick
+    assert quick[-1] == '0|--|' and probe(pictures, '--existing-separator').splitlines() == quick
+    configure(0, layout=level([], []) + child)
+    assert not probe(pictures) and probe(pictures, '--existing-separator').splitlines() == ['0|--|']
+    configure(1, layout=level([27], [27]) + child)
+    assert not probe(bad)
+    print('PASS: Explorer separator after submenu or quick commands, existing line, empty and skipped groups')
     print('PASS: migration, both levels, preview ordering, switches, separators and Windows icons')
     print('PASS: preview, ordering, limits, escapes, empty, damaged, 7z, locked, settings, language, icon')
 
 
 def engine(lab, binary, viewer):
+    source = isolation.preview_engine(binary)
+    isolation.require(viewer == source/'viewer.exe' and
+                      isolation.digest(viewer) == os.environ.get('NSFW_PREVIEW_VIEWER','').lower(),
+                      'Unverified viewer stub')
     work = lab / 'engine'
     work.mkdir()
     shutil.copy2(binary, work / 'preview-test.exe')

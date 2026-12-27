@@ -34,4 +34,22 @@ BEGIN
   EDITTEXT IDE_VIEW_PATH, m + 21, m + 108, xc - 31 - m - bxsDots, 14, ES_AUTOHSCROLL | WS_GROUP
   PUSHBUTTON "...", IDB_VIEW_PATH, xs - m - 10 - bxsDots, m + 107, bxsDots, bys
   LTEXT "", IDT_VIEW_NOTE, m + 10, m + 129, xc - 20, 30
+  GROUPBOX "Adjacent archives", IDT_ARCHIVE_KEYS, m, m + 171, xc, 109
+  MY_CONTROL_CHECKBOX ("Enable shortcuts", IDC_ARCHIVE_KEYS, m + 10, m + 184, xc - 20)
+  MY_CONTROL_CHECKBOX ("Also in two panels", IDC_ARCHIVE_DUAL, m + 10, m + 199, xc - 20)
+  LTEXT "Previous archive", IDT_PREVIOUS_KEY, m + 10, m + 219, 85, 10
+  CONTROL "", IDK_PREVIOUS, "msctls_hotkey32", WS_TABSTOP | WS_BORDER, m + 98, m + 216, 111, 14
+  LTEXT "Next archive", IDT_NEXT_KEY, m + 10, m + 237, 85, 10
+  CONTROL "", IDK_NEXT, "msctls_hotkey32", WS_TABSTOP | WS_BORDER, m + 98, m + 234, 111, 14
+  PUSHBUTTON "Defaults", IDB_DEFAULT_KEYS, m + 217, m + 233, 73, bys
+  LTEXT "", IDT_KEYS_HINT, m + 10, m + 255, xc - 20, 21
+END
+
+IDD_TRANSFER MY_PAGE
+CAPTION "Transfer"
+BEGIN
+  LTEXT "", IDT_TRANSFER, m, m, xc, 64
+  PUSHBUTTON "Export...", IDB_EXPORT_SETTINGS, m, m + 72, 114, bys
+  PUSHBUTTON "Import...", IDB_IMPORT_SETTINGS, m, m + 94, 114, bys
+  PUSHBUTTON "Restore defaults", IDB_RESET_SETTINGS, m, m + 116, 114, bys
 END

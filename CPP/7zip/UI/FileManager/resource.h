@@ -93,6 +93,8 @@
 #define IDM_VIEW_TOOLBARS        733
 #define IDM_OPEN_ROOT_FOLDER     734
 #define IDM_OPEN_PARENT_FOLDER   735
+#define IDM_PREV_ARCHIVE         741
+#define IDM_NEXT_ARCHIVE         742
 #define IDM_FOLDERS_HISTORY      736
 #define IDM_VIEW_REFRESH         737
 #define IDM_VIEW_AUTO_REFRESH    738

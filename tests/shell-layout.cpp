@@ -1,5 +1,6 @@
 // Probe only a supplied DLL and the caller's synthetic sample, without registration.
 #include <windows.h>
+#include "fixture-path.h"
 #include <shlobj.h>
 #include <wrl/client.h>
 #include <string>
@@ -32,7 +33,7 @@ static std::vector<DWORD> Pixels(HBITMAP bmp) {
 }
 
 // Render exactly the messages delivered by the Windows context menu host.
-static int CheckPreview(IContextMenu *context, HMENU menu, const MENUITEMINFOW &mi, const wchar_t *name) {
+static int CheckPreview(IContextMenu *context, HMENU menu, const MENUITEMINFOW &mi, const wchar_t *name, bool icons) {
   CHECK((mi.fType&MFT_OWNERDRAW) && mi.dwItemData && !mi.hbmpUnchecked);
   ComPtr<IContextMenu2> cm2;
   ComPtr<IContextMenu3> cm3;
@@ -68,6 +69,15 @@ static int CheckPreview(IContextMenu *context, HMENU menu, const MENUITEMINFOW &
     CHECK(cm3->HandleMenuMsg2(WM_DRAWITEM,0,(LPARAM)&d,&result)==S_OK && result);
     const int color=hot?COLOR_HIGHLIGHT:COLOR_MENU;
     for(int y=0;y<h;++y) CHECK(GetPixel(dc,0,y)==GetSysColor(color));
+    // The preview caption and the first entry must respect the same switch.
+    for(int i=0;i<2 && i<(int)lines.size();++i) {
+      const int left=cx/5+1+(i?cx/2:0), top=i*row+(row-cy)/2;
+      bool painted=false;
+      for(int y=0;y<cy;++y) for(int x=0;x<cx;++x)
+        if(GetPixel(dc,left+x,top+y)!=GetSysColor(color)) painted=true;
+      CHECK(painted==icons);
+    }
+    if (!icons) continue;
     // Compare each visible type icon to Windows' transparent rendering on
     // both backgrounds, including the mask and indentation of child rows.
     for(int i=1;i<(int)lines.size();++i) {
@@ -101,10 +111,15 @@ static int CheckPreview(IContextMenu *context, HMENU menu, const MENUITEMINFOW &
 
 int wmain(int argc,wchar_t **argv) {
   CHECK(argc>=3);
+  const std::wstring module(argv[1]);
+  const auto slash = module.rfind(L'\\');
+  CHECK(slash != std::wstring::npos && module.substr(slash+1) == L"NSFW-ZipShell.dll");
+  CHECK(IsTestCopy(module.substr(0,slash), L"portable"));
   _setmode(_fileno(stdout),_O_U8TEXT);
   CHECK(SUCCEEDED(CoInitialize(nullptr)));
   HMODULE lib=LoadLibraryW(argv[1]);
   CHECK(lib);
+  const bool noIcons=argc==4 && !wcscmp(argv[3],L"--check-no-icons");
   const bool logo=argc==4 && !wcscmp(argv[3],L"--check-logo");
   std::vector<DWORD> expected;
   if (logo) {
@@ -129,6 +144,7 @@ int wmain(int argc,wchar_t **argv) {
   CHECK(SUCCEEDED(CLSIDFromString(NSFWZIP_WIDE(NSFWZIP_CLSID),&id)));
   ComPtr<IClassFactory> factory;
   CHECK(get && SUCCEEDED(get(id,IID_PPV_ARGS(&factory))));
+  const bool separated=argc==4 && !wcscmp(argv[3],L"--existing-separator");
   const bool cache=argc==4 && !wcscmp(argv[3],L"--cache-test");
   for (int round=0;round<(cache?3:1);++round) {
   if (round) CHECK(getchar()!=EOF);
@@ -143,8 +159,12 @@ int wmain(int argc,wchar_t **argv) {
   CHECK(SUCCEEDED(init.As(&context)));
   HMENU menu=CreatePopupMenu(), child=NULL;
   // Explorer puts "Open with" directly after the extension on Windows 10.
+  if (separated) {
+    CHECK(AppendMenuW(menu,MF_STRING,1001,L"Open"));
+    CHECK(AppendMenuW(menu,MF_SEPARATOR,0,NULL));
+  }
   CHECK(AppendMenuW(menu,MF_STRING,1000,L"Open with"));
-  HRESULT hr=context->QueryContextMenu(menu,0,1,999,CMF_NORMAL);
+  HRESULT hr=context->QueryContextMenu(menu,separated?1:0,1,999,CMF_NORMAL);
   CHECK(SUCCEEDED(hr));
   int action=-1;
   for (int level=0;level<2;level++) {
@@ -164,19 +184,25 @@ int wmain(int argc,wchar_t **argv) {
         wprintf(L"%d|--|\n",level);
         continue;
       }
+      if (mi.wID==1001) {
+        CHECK(separated && level==0 && i==0);
+        lastSeparator=false;
+        continue;
+      }
       if (mi.wID==1000) {
-        CHECK(level==0 && i==GetMenuItemCount(m)-1);
+        CHECK(level==0 && i==GetMenuItemCount(m)-1 && lastSeparator);
         continue;
       }
       lastSeparator=false;
       CHECK(mi.wID>0 && mi.wID<=HRESULT_CODE(hr));
       context->GetCommandString(mi.wID-1,GCS_VERBW,nullptr,(LPSTR)verb,512);
-      if (logo) {
+      if (logo || noIcons) {
         if (wcsstr(verb,L"Preview.")) {
-          int code=CheckPreview(context.Get(),m,mi,name);
+          int code=CheckPreview(context.Get(),m,mi,name,logo);
           if (code) return code;
         }
-        else CHECK(Pixels(mi.hbmpUnchecked)==expected);
+        else if (logo) CHECK(Pixels(mi.hbmpUnchecked)==expected);
+        else CHECK(!mi.hbmpUnchecked);
       }
       for(wchar_t *p=name;*p;++p) if (*p==L'\n') *p=L'\t';
       wprintf(L"%d|%s|%s\n",level,name,verb);
@@ -184,8 +210,8 @@ int wmain(int argc,wchar_t **argv) {
       if (argc==4 && *verb && wcscmp(verb,argv[3])==0 && !mi.hSubMenu) action=(int)mi.wID-1;
     }
   }
-  if (logo) CHECK(child && GetMenuItemCount(child)>0);
-  else if (!cache && argc==4) {
+  if (logo || noIcons) CHECK(child && GetMenuItemCount(child)>0);
+  else if (!cache && !separated && argc==4) {
     CHECK(action>=0);
     CMINVOKECOMMANDINFO cmd={sizeof(cmd)};
     cmd.lpVerb=MAKEINTRESOURCEA(action);
