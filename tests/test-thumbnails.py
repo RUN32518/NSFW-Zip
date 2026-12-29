@@ -1,5 +1,6 @@
 """Exercise native thumbnail rendering on a disposable portable profile."""
 import runpy
+import secrets
 import zlib
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ from ctypes import wintypes as wt
 
 user.SetProcessDPIAware()
 gdi = c.windll.gdi32
-secret = 'PreviewFixture57'
+secret = secrets.token_hex(12)
 colors = [bytes((25, 41, 212)), bytes((229, 141, 32)), bytes((24, 187, 67))]
 for i, color in enumerate(colors):
     w,h = [(80,80), (120,60), (60,120)][i]
@@ -104,7 +105,9 @@ def exercise(name, args):
             for i in range(650):
                 z.writestr(f'{i:04d}.png',png(colors[i%3]))
     else:
-        subprocess.run([APP/'7z.exe','a',*args,path,'0.bmp','1.bmp','2.bmp','broken.bmp'],cwd=OUT,check=True,stdout=subprocess.DEVNULL)
+        subprocess.run([APP/'7z.exe','a',*args,path,'0.bmp','1.bmp','2.bmp','broken.bmp'],cwd=OUT,check=True,
+                       input=((secret+'\n')*2).encode() if '-p' in args else None,
+                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
     proc=subprocess.Popen([APP/'NSFW-Zip.exe',path],cwd=OUT)
     main=None
     try:
@@ -179,17 +182,26 @@ def exercise(name, args):
             assert max(capture(view))<100 and ctl(main,6384)
             if name=='secure.zip':
                 prompt(click,secret+'wrong')
-                error=wait(lambda:next((w for w in windows(proc.pid) if w!=main and user.IsWindowEnabled(w)),None))
-                print('bad password dialog',label(error),flush=True)
-                user.PostMessageW(error,16,0,0)
-                wait(lambda:user.IsWindowEnabled(main))
+                # The result dialog can appear before the progress owner is disabled.
+                def dismiss_error():
+                    for w in windows(proc.pid):
+                        if w==main or not user.IsWindowEnabled(w):continue
+                        if (get(w,20) and get(w,65535)) or '关闭' in label(get(w,2)):
+                            user.PostMessageW(w,16,0,0)
+                    return user.IsWindowEnabled(main)
+                wait(dismiss_error)
                 assert max(capture(view))<100 and ctl(main,6384)
             if name=='double-click.zip':
+                send(main,273,743,None)
+                query=get(panel,6440)
+                assert query and send(query,12,0,c.c_wchar_p('1.bmp'))
+                wait(lambda:send(view,0x1004,0,None)==1)
                 def activate():
                     pos=36*65536+50
                     for msg in (513,514,515,514):
                         user.PostMessageW(view,msg,1 if msg in (513,515) else 0,pos)
                 prompt(activate,secret)
+                send(get(panel,6444),245,0,None)
                 # Remove selection tint before comparing image pixels.
                 for msg in (513,514):
                     user.PostMessageW(view,msg,int(msg==513),320*65536+12)
@@ -205,18 +217,28 @@ def exercise(name, args):
             print('PASS TIFF orientation 6',flush=True)
         if name=='plain.zip':
             previous=capture(view)[0]
+            previous_size=64
             for direction,size in [(-1,32),(-1,16),(-1,16),(1,32),(1,64),(1,128),(1,256),(1,256),(-1,128),(-1,64)]:
                 send(view,0x20a,((direction*120 & 65535)<<16)|8,None)
                 with profile_key() as key:
                     assert winreg.QueryValueEx(key,'ThumbnailSize')[0]==size
-                pixels=wait(lambda:capture(view)[0] or None)
+                # PrintWindow may still return the preceding zoom level before
+                # the worker paints the new bitmap. Only a clamped step can
+                # legitimately keep the preceding marker area.
+                def zoomed():
+                    area=capture(view)[0]
+                    if area>100 and (size==previous_size or area!=previous):
+                        return area
+                pixels=wait(zoomed)
                 if size==128:
                     change(details,1)
                     change(large,0)
                     wait(lambda:capture(view)[0]==pixels)
-                assert min(previous,pixels)>100 and (previous==pixels or
-                    (pixels>previous)==(direction>0)),(size,previous,pixels)
-                previous=pixels
+                if size==previous_size:
+                    assert pixels==previous,(size,previous,pixels)
+                else:
+                    assert (pixels>previous)==(direction>0),(size,previous,pixels)
+                previous,previous_size=pixels,size
             print('PASS Ctrl+wheel, size limits, persistence and details toggle',flush=True)
         if name=='pages.zip':
             for key in (35,36,35,36,35,36):
@@ -243,7 +265,7 @@ if len(sys.argv)>1:
     # Disposable build replaces only the external application handoff.
     isolation.preview_engine(sys.argv[1])
     shutil.copy2(sys.argv[1],APP/'NSFW-Zip.exe')
-    exercise('double-click.zip',['-p'+secret,'-mem=AES256'])
+    exercise('double-click.zip',['-p','-mem=AES256'])
     sys.exit(0)
 
 def adjacent():
@@ -300,6 +322,54 @@ def adjacent():
         assert image(0)==spacing
         paths[1].rename(folder/'released').rename(paths[1])
         print('PASS adjacent order, boundaries, split, rapid switching, old handles and image pixels',flush=True)
+
+        # Switch directly into a longer, reverse-ordered list. The two halves
+        # use different pixels to catch stale callbacks and incorrect layout.
+        pages=folder/'作品 0.zip'
+        with zipfile.ZipFile(pages,'w',zipfile.ZIP_DEFLATED) as z:
+            for i in reversed(range(650)):
+                z.write(OUT/('1.bmp' if i<325 else '2.bmp'),f'{i:04}.bmp')
+        user.MoveWindow(main,0,0,1000,700,True)
+        for command in (713,710):send(main,273,command,None)
+        go(741,pages.name)
+        count=send(view,0x1004,0,None)
+        assert count in (650,651)
+        def page(key,index,marker):
+            user.PostMessageW(view,256,key,0)
+            user.PostMessageW(view,257,key,0)
+            wait(lambda:send(view,0x100c,-1,1)==index)
+            assert image(marker)==spacing
+        page(36,0,1)
+        page(35,count-1,2)
+        # Opening a candidate must leave the last page intact until success.
+        locked=folder/'作品 0.7z'
+        subprocess.run([APP/'7z.exe','a','-p','-mhe=on',locked,'0.bmp'],cwd=OUT,check=True,
+                       input=((secret+'\n')*2).encode(),stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL,timeout=20)
+        title=label(main)
+        prompt(lambda:user.PostMessageW(main,273,741,0),None)
+        assert label(main)==title and send(view,0x100c,-1,1)==count-1
+        assert image(2)==spacing
+        locked.rename(folder/'locked.bin')
+        locked.write_bytes(b'broken')
+        user.PostMessageW(main,273,741,0)
+        error=wait(lambda:next((w for w in windows(proc.pid) if w!=main and get(w,65535)),None))
+        user.PostMessageW(error,16,0,0)
+        wait(lambda:user.IsWindowEnabled(main))
+        assert label(main)==title and send(view,0x100c,-1,1)==count-1
+        assert image(2)==spacing
+        print('PASS cancelled password and corrupt neighbour preserve the last thumbnail page',flush=True)
+        send(main,273,600,None)
+        for command in (703,700):
+            send(main,273,command,None)
+            assert send(view,0x1032,0,None)==650
+            assert send(view,0x100c,-1,1)==count-1
+        send(main,273,601,None)
+        page(36,0,1)
+        go(742,paths[0].name)
+        assert image(0)==spacing
+        pages.rename(folder/'released').rename(pages)
+        print('PASS adjacent sorted pages, focus, selection, details toggle and return',flush=True)
     finally:
         if main:user.PostMessageW(main,16,0,0)
         try:proc.wait(3)
@@ -311,7 +381,7 @@ adjacent()
 with profile_key() as k:
     winreg.SetValueEx(k,'ThumbnailSize',0,4,64)
 
-for case, args in [('plain.zip',[]),('pages.zip',[]),('orientation.zip',[]),('secure.zip',['-p'+secret,'-mem=AES256']),
-                   ('classic.zip',['-p'+secret,'-mem=ZipCrypto']),('solid.7z',['-p'+secret,'-ms=on']),
-                   ('headers.7z',['-p'+secret,'-mhe=on'])]:
+for case, args in [('plain.zip',[]),('pages.zip',[]),('orientation.zip',[]),('secure.zip',['-p','-mem=AES256']),
+                   ('classic.zip',['-p','-mem=ZipCrypto']),('solid.7z',['-p','-ms=on']),
+                   ('headers.7z',['-p','-mhe=on'])]:
     exercise(case,args)

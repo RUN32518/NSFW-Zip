@@ -5,12 +5,15 @@
 #include <vector>
 #include <map>
 #include <mutex>
+#include <memory>
+#include <condition_variable>
 #include <deque>
 #include <shellapi.h>
 #include <shlwapi.h>
 #include "../../../Windows/Clipboard.h"
 #include "../FileManager/Desktop.h"
 #include "../FileManager/ProgressDialog2.h"
+#include "../FileManager/PasswordDialog.h"
 #include "BatchView.h"
 
 namespace NBatch {
@@ -19,7 +22,12 @@ using NDesk::Tr;
 using NWindows::NSynchronization::CCriticalSectionLock;
 enum Status { Waiting, Running, Done, Failed, Skipped, Kept, Merged };
 enum { ToggleId=6500, SummaryId, BarId, CurrentId, ListId, RetryId, FolderId, CopyId, FilterId, CountId };
-enum { SourceDirId=6510, OutputDirId, SourcePathId, OutputPathId, ReasonId, SelectedId, PasswordId };
+enum { SourceDirId=6510, OutputDirId, SourcePathId, OutputPathId, ReasonId, SelectedId, PasswordId, AssignId };
+struct Assignment {
+  UString password;
+  UInt32 codePage;
+  ~Assignment() { password.Wipe_and_Empty(); }
+};
 struct SamplePoint { UInt64 ms, bytes; };
 struct Row {
   wstring path, reason, output;
@@ -29,6 +37,7 @@ struct Row {
   bool included=true;
 };
 static bool Retryable(const Row &r) { return r.status==Failed || r.status==Skipped; }
+static bool Assignable(const Row &r) { return Retryable(r) || r.status==Waiting; }
 static wstring Parent(const wstring &path) {
   const size_t sep=path.rfind(L'\\');
   return sep==wstring::npos ? wstring() : path.substr(0,sep+1);
@@ -68,6 +77,12 @@ struct Board::State {
   // Worker data. Never call the window manager while holding this lock.
   mutex guard;
   vector<Row> jobs;
+  // Secrets never enter a row, a snapshot, or the error clipboard.
+  map<unsigned,shared_ptr<Assignment>> assignments;
+  condition_variable assigned;
+  bool assigning=false;
+  UInt32 defaultCP=0;
+  void Assign(const vector<unsigned> &ids);
   int active=-1;
   UInt64 start=0;
   bool dirty=true, remove=false;
@@ -130,6 +145,7 @@ Board::Board():s(new State) {}
 Board::~Board() { delete s; }
 bool Board::Init(const UStringVector &paths,bool remove) {
   s->remove=remove;
+  s->defaultCP=NDesk::passwordCP;
   map<wstring,unsigned> names;
   s->jobs.resize(paths.Size());
   unsigned count=0;
@@ -152,14 +168,28 @@ bool Board::Included(unsigned i,UInt64 *size) {
   if (size && r.included) { r.bytes=*size; s->dirty=true; }
   return r.included;
 }
+bool Board::PasswordFor(unsigned i,UString &password,UInt32 &cp) {
+  lock_guard<mutex> l(s->guard);
+  auto it=s->assignments.find(i);
+  if (it==s->assignments.end()) return false;
+  password=it->second->password;
+  cp=it->second->codePage;
+  return true;
+}
+void Board::ForgetPassword(unsigned i) {
+  lock_guard<mutex> l(s->guard);
+  s->assignments.erase(i);
+}
 void Board::Merge(unsigned i) {
   lock_guard<mutex> l(s->guard);
   if (!s->jobs[i].included) return;
   s->jobs[i].status=Merged;
+  s->assignments.erase(i);
   s->dirty=true;
 }
 void Board::Start(unsigned i,UInt64 start,UInt64 size) {
-  lock_guard<mutex> l(s->guard);
+  unique_lock<mutex> l(s->guard);
+  s->assigned.wait(l,[this]{ return !s->assigning; });
   s->active=(int)i;
   s->start=start;
   s->jobs[i].bytes=size;
@@ -170,6 +200,7 @@ void Board::Record(unsigned i,const Task &task,const UString &reason) {
   lock_guard<mutex> l(s->guard);
   Row &r=s->jobs[i];
   r.status=task.skipped?Skipped:!task.ok?Failed:task.retained?Kept:Done;
+  if (!Retryable(r)) s->assignments.erase(i);
   r.passwordSkip=task.passwordSkip;
   r.output=task.output.Ptr();
   r.singleFile=task.singleFile;
@@ -459,6 +490,46 @@ bool Board::Finish(CProgressSync &sync) {
   v.Update();
   return v.expanded;
 }
+void Board::State::Assign(const vector<unsigned> &ids) {
+  // Freeze task starts while the user chooses a password. The active task
+  // can still report progress, and no mutex is held across the modal loop.
+  CPasswordDialog dialog;
+  vector<unsigned> targets;
+  {
+    lock_guard<mutex> l(guard);
+    if (assigning) return;
+    for (unsigned i:ids) if (Assignable(jobs[i])) targets.push_back(i);
+    if (targets.empty()) return;
+    dialog.AssignmentCount=(unsigned)targets.size();
+    assigning=true;
+  }
+  struct Resume {
+    State &v;
+    CPasswordDialog &dlg;
+    ~Resume() {
+      dlg.Password.Wipe_and_Empty();
+      lock_guard<mutex> l(v.guard);
+      v.assigning=false;
+      v.assigned.notify_one();
+    }
+  } resume={*this,dialog};
+  dialog.AssignmentCP=defaultCP;
+  if (dialog.Create(wnd)!=IDOK) return;
+  shared_ptr<Assignment> value;
+  if (!dialog.Password.IsEmpty()) {
+    value=make_shared<Assignment>();
+    value->password=dialog.Password;
+    value->codePage=dialog.AssignmentCP;
+  }
+  {
+    lock_guard<mutex> l(guard);
+    for (unsigned i:targets) if (Assignable(jobs[i])) {
+      if (value) assignments[i]=value;
+      else assignments.erase(i);
+    }
+  }
+  InvalidateRect(list,NULL,FALSE);
+}
 bool Board::ContextMenu(HWND control,LPARAM point) {
   State &v=*s;
   if (control!=v.list || !v.expanded) return false;
@@ -484,8 +555,9 @@ bool Board::ContextMenu(HWND control,LPARAM point) {
   }
   const vector<unsigned> ids=v.Selection();
   const Row *one=ids.size()==1?&v.rows[ids.front()]:NULL;
-  bool outputs=!ids.empty(),reasons=!ids.empty();
+  bool outputs=!ids.empty(),reasons=!ids.empty(),assignable=false;
   for (unsigned i:ids) {
+    if (Assignable(v.rows[i])) assignable=true;
     if (v.rows[i].output.empty()) outputs=false;
     if (v.rows[i].reason.empty()) reasons=false;
   }
@@ -502,6 +574,7 @@ bool Board::ContextMenu(HWND control,LPARAM point) {
   add(OutputPathId,Tr(L"复制目标文件路径",L"Copy output path"),outputs);
   add(ReasonId,Tr(L"复制错误信息",L"Copy error message"),reasons);
   AppendMenuW(menu,MF_SEPARATOR,0,NULL);
+  add(AssignId,Tr(L"为选中任务指定密码...",L"Assign password to selected tasks..."),assignable);
   vector<bool> mask;
   add(SelectedId,Tr(L"重试选中的任务",L"Retry selected tasks"),v.RetryMask(SelectedId,ids,mask));
   add(PasswordId,Tr(L"仅重试因密码跳过的任务",L"Retry password skips only"),v.RetryMask(PasswordId,ids,mask));
@@ -509,7 +582,8 @@ bool Board::ContextMenu(HWND control,LPARAM point) {
   const int cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,
       pt.x,pt.y,0,v.wnd,NULL);
   DestroyMenu(menu);
-  if (cmd && IsWindow(v.wnd)) SendMessageW(v.wnd,WM_COMMAND,cmd,0);
+  if (cmd==AssignId && IsWindow(v.wnd)) v.Assign(ids);
+  else if (cmd && IsWindow(v.wnd)) SendMessageW(v.wnd,WM_COMMAND,cmd,0);
   return true;
 }
 bool Board::Click(unsigned id) {
@@ -520,6 +594,7 @@ bool Board::Click(unsigned id) {
       v.problemsOnly=SendMessageW(v.filter,BM_GETCHECK,0,0)==BST_CHECKED;
       v.Update();
       break;
+    case AssignId: v.Assign(v.Selection()); break;
     case RetryId: case SelectedId: case PasswordId:
       Retry=v.RetryMask(id,v.Selection(),v.retryMask);
       break;
@@ -570,7 +645,12 @@ bool Board::Notify(LPNMHDR h) {
     const wchar_t *value=L"";
     switch (item.iSubItem) {
       case 0: value=PathFindFileNameW(r.path.c_str()); break;
-      case 1: value=Label(r.status); break;
+      case 1: {
+        lock_guard<mutex> l(s->guard);
+        value=r.status==Waiting && s->assignments.count(s->visible[item.iItem]) ?
+            Tr(L"已指定密码",L"Password set") : Label(r.status);
+        break;
+      }
       case 2: StrFormatByteSizeW((LONGLONG)r.bytes,bytes,64); value=bytes; break;
       case 3: if (s->remove) value=Removal(r.status); break;
       case 4: value=r.reason.c_str(); break;

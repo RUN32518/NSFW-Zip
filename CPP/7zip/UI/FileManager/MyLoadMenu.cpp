@@ -331,6 +331,10 @@ static void UpdateArchiveMenu(HMENU view)
     prev+=keys.Label(keys.previous);
     next+=keys.Label(keys.next);
   }
+  UString search=NDesk::Tr(L"搜索压缩包...",L"Search archive...");
+  const WORD find=MAKEWORD('F',HOTKEYF_CONTROL);
+  if (!active || (keys.previous!=find && keys.next!=find)) search+=L"\tCtrl+F";
+  ModifyMenuW(view,IDM_SEARCH_ARCHIVE,MF_BYCOMMAND|MF_STRING,IDM_SEARCH_ARCHIVE,search);
   ModifyMenuW(view,IDM_PREV_ARCHIVE,MF_BYCOMMAND|MF_STRING,IDM_PREV_ARCHIVE,prev);
   ModifyMenuW(view,IDM_NEXT_ARCHIVE,MF_BYCOMMAND|MF_STRING,IDM_NEXT_ARCHIVE,next);
 }
@@ -450,6 +454,7 @@ void OnMenuActivating(HWND /* hWnd */, HMENU hMenu, int position)
     
     UpdateArchiveMenu(hMenu);
     const UINT available=g_App.GetFocusedPanel().CanSwitchArchive()?MF_ENABLED:MF_GRAYED;
+    EnableMenuItem(hMenu,IDM_SEARCH_ARCHIVE,MF_BYCOMMAND|(g_App.GetFocusedPanel().CanSearch()?MF_ENABLED:MF_GRAYED));
     EnableMenuItem(hMenu,IDM_PREV_ARCHIVE,MF_BYCOMMAND|available);
     EnableMenuItem(hMenu,IDM_NEXT_ARCHIVE,MF_BYCOMMAND|available);
     menu.CheckItemByID(IDM_VIEW_TWO_PANELS, g_App.NumPanels == 2);
@@ -908,6 +913,7 @@ bool OnMenuCommand(HWND hWnd, unsigned id)
     case IDM_VIEW_ARANGE_NO_SORT: g_App.SortItemsWithPropID(kpidNoProperty); break;
 
     case IDM_OPEN_ROOT_FOLDER:    g_App.OpenRootFolder(); break;
+    case IDM_SEARCH_ARCHIVE: g_App.GetFocusedPanel().OpenSearch(); break;
     case IDM_PREV_ARCHIVE: g_App.GetFocusedPanel().SwitchArchive(-1); break;
     case IDM_NEXT_ARCHIVE: g_App.GetFocusedPanel().SwitchArchive(1); break;
     case IDM_OPEN_PARENT_FOLDER:  g_App.OpenParentFolder(); break;

@@ -23,6 +23,8 @@ class CPasswordDialog: public NWindows::NControl::CModalDialog
 public:
   UString Password;
   bool ShowPassword;
+  unsigned AssignmentCount = 0;
+  UInt32 AssignmentCP = 0;
   
   CPasswordDialog(): ShowPassword(false) {}
   INT_PTR Create(HWND parentWindow = NULL) { return CModalDialog::Create(IDD_PASSWORD, parentWindow); }

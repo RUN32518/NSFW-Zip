@@ -175,6 +175,7 @@ Z7_COM7F_IMF(CAgentFolder::LoadItems())
   if (!_agentSpec->_archiveLink.IsOpen)
     return E_FAIL;
   _items.Clear();
+  _searchResults=false;
   if (_flatMode)
   {
     LoadFolder(_proxyDirIndex);
@@ -1560,8 +1561,16 @@ Z7_COM7F_IMF(CAgentFolder::Extract(const UInt32 *indices,
   CUIntVector realIndices;
   GetRealIndices(indices, numItems,
       (_loadAltStreams && _flatMode) ? false : IntToBool(includeAltStreams), // v26.03
-      false, // includeFolderSubItemsInFlatMode
-      realIndices); //
+      _searchResults, // A selected search folder represents its whole subtree.
+      realIndices);
+  if (_searchResults && !realIndices.IsEmpty())
+  {
+    // A selected folder and a selected descendant may overlap.
+    unsigned count=1;
+    for (unsigned i=1;i<realIndices.Size();++i)
+      if (realIndices[i]!=realIndices[count-1]) realIndices[count++]=realIndices[i];
+    realIndices.DeleteFrom(count);
+  }
 
   #ifdef SUPPORT_LINKS
 

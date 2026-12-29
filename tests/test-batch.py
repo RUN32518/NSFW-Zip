@@ -544,8 +544,8 @@ def check_popup(p,w,enabled):
     popup=wait_for(p.pid,is_menu)
     try:
         menu=send(popup,0x1e1,0,None)
-        assert menu and user.GetMenuItemCount(menu)==9
-        actual={i for i in range(6510,6517) if user.GetMenuState(menu,i,0)&3==0}
+        assert menu and user.GetMenuItemCount(menu)==10
+        actual={i for i in range(6510,6518) if user.GetMenuState(menu,i,0)&3==0}
         assert enabled==actual,(enabled,actual)
     finally:
         user.PostMessageW(w,0x1f,0,0)
@@ -751,6 +751,94 @@ def batch_progress():
     print('PASS round/current progress, speed, ETA, pause, resume, filter',flush=True)
 
 
+def assign_password(p,w,indices,value,cancel=False):
+    view=get(w,6504)
+    for i,n in enumerate(indices):select_row(view,n,8 if i else 0)
+    assert selection(view)==indices,selection(view)
+    click(w,6517)
+    dlg=wait_for(p.pid,lambda h:get(h,6312) and '指定密码' in label(h))
+    assert str(len(indices)) in label(get(dlg,6312))
+    assert not user.IsWindowVisible(get(dlg,6310)) and not user.IsWindowVisible(get(dlg,6311))
+    choose(dlg,6307,65001)
+    put(get(dlg,120),value)
+    click(dlg,2 if cancel else 1)
+    wait_for(p.pid,lambda h:h==w and user.IsWindowEnabled(w))
+
+def assigned_waiting():
+    d=fixture('waiting-passwords')
+    files=[d/(s+'.zip') for s in 'ABCD']
+    writezip(files[0],[(f'{i:05d}.txt',b'item') for i in range(8000)])
+    for i,value in enumerate((other,password,other),1):
+        make('waiting'+str(i),str(i)+'.txt',pw=value.encode()).rename(files[i])
+    p=subprocess.Popen([g,'--here',*files],cwd=d)
+    try:
+        w=wait_for(p.pid,lambda h:get(h,6500))
+        send(get(w,6500),245,0,None)
+        send(get(w,446),245,0,None)
+        wait_for(p.pid,lambda h:h==w and send(get(h,6504),0x1004,0,None)==4)
+        assign_password(p,w,[2],password)
+        send(get(w,446),245,0,None)
+        pw=wait_for(p.pid,lambda h:get(h,6312) and 'B.zip' in label(get(h,6312)))
+        choose(pw,6307,65001)
+        put(get(pw,120),other)
+        send(get(pw,6310),245,0,None)
+        click(pw)
+        final=board_ready(p)
+        assert '完成 4/4' in label(get(final,6501))
+        user.PostMessageW(final,16,0,0)
+        assert p.wait(4)==0 and all((d/(str(n)+'.txt')).read_bytes()==b'payload' for n in range(1,4))
+        print('PASS pending assignment overrides and restores Apply to all',flush=True)
+    finally:
+        if p.poll() is None:p.kill();p.wait()
+    for item in d.glob('*.txt'):item.unlink()
+
+def assigned_retry():
+    d=fixture('assigned')
+    files=[d/(s+'.zip') for s in 'ABCDEF']
+    writezip(files[0],[('first.txt','ok')])
+    for i,value in enumerate((password,other,password,other,other),1):
+        make('group'+str(i),str(i)+'.txt',pw=value.encode()).rename(files[i])
+    p=subprocess.Popen([g,'--auto',*files],cwd=d)
+    def prompt(i):
+        return wait_for(p.pid,lambda h:get(h,6312) and files[i].name in label(get(h,6312)))
+    try:
+        for i in range(1,6):click(prompt(i),6311)
+        w=board_ready(p)
+        assert '跳过 5' in label(get(w,6501))
+        send(get(w,6508),245,0,None)
+        assign_password(p,w,[0,2],password)
+        assign_password(p,w,[1,3],other)
+        assign_password(p,w,[1],password,True)
+        assign_password(p,w,[4],password)
+        assign_password(p,w,[4],'')
+        send(get(w,6508),245,0,None)
+        assign_password(p,w,[4],password) # wrong for E, F stays unassigned
+        click(w,6516)
+        wrong=prompt(4)
+        assert len(label(get(wrong,6312)).splitlines())>=2
+        click(wrong,6311)
+        normal=prompt(5)
+        assert len(label(get(normal,6312)).splitlines())==1
+        choose(normal,6307,65001)
+        put(get(normal,120),other)
+        click(normal)
+        w=board_ready(p,w)
+        assert '完成 5/6' in label(get(w,6501)),label(get(w,6501))
+        click(w,6505)
+        retry=prompt(4)
+        assert len(label(get(retry,6312)).splitlines())==1
+        choose(retry,6307,65001)
+        put(get(retry,120),other)
+        click(retry)
+        w=board_ready(p,w)
+        assert '完成 6/6' in label(get(w,6501))
+        user.PostMessageW(w,16,0,0)
+        assert p.wait(4)==0 and all((d/(str(n)+'.txt')).read_bytes()==b'payload' for n in range(1,6))
+        assert not vault.exists()
+        print('PASS grouped assignments, filter, clear, cancel, incorrect and unassigned retry',flush=True)
+    finally:
+        if p.poll() is None:p.kill();p.wait()
+
 def selective_retry():
     d=fixture('selective')
     files=[d/(s+'.zip') for s in ('A','B','C','D','E')]
@@ -777,7 +865,7 @@ def selective_retry():
         view=get(w,6504)
         assert selection(view)==[1]
         assert not user.GetWindowLongW(view,-16)&4 # LVS_SINGLESEL
-        check_popup(p,w,{6510,6512,6514,6515,6516})
+        check_popup(p,w,{6510,6512,6514,6515,6516,6517})
         select_row(view,0)
         assert selection(view)==[0],selection(view)
         check_popup(p,w,{6510,6511,6512,6513,6516})
@@ -789,7 +877,7 @@ def selective_retry():
         assert selection(view)==[0,2],selection(view)
         send(get(w,6508),245,0,None)
         assert selection(view)==[1,3],selection(view)
-        check_popup(p,w,{6512,6514,6515,6516})
+        check_popup(p,w,{6512,6514,6515,6516,6517})
         for i in (1,3):writezip(files[i],[(str(i)+'.txt','fixed')])
         writezip(files[0],[('never.txt','no')])
         click(w,6515)
@@ -811,7 +899,7 @@ def selective_retry():
         msg=label(get(w,6501))
         assert '完成 4/5' in msg and '跳过 1' in msg,msg
         assert (d/'secret.txt').is_file() and existing.read_text()=='old'
-        check_popup(p,w,{6510,6512,6514,6515})
+        check_popup(p,w,{6510,6512,6514,6515,6517})
         existing.unlink()
         click(w,6505)
         w=board_ready(p,w)
@@ -1061,6 +1149,8 @@ if __name__=="__main__":
             nonbatch_progress()
             batch_progress()
             selective_retry()
+            assigned_retry()
+            assigned_waiting()
             if '--board' in sys.argv:sys.exit(0)
             batch_board()
             batch_removal()

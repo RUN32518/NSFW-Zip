@@ -26,26 +26,6 @@ struct Image {
   wstring local;
 };
 
-static bool HasExt(const wchar_t *name, const wchar_t *list)
-{
-  const wchar_t *dot=wcsrchr(name,L'.');
-  if (!dot || !dot[1] || wcslen(dot)>8) return false;
-  wstring key=L" ";
-  for (++dot; *dot; ++dot) {
-    wchar_t c=*dot;
-    if (c>=L'A' && c<=L'Z') c=(wchar_t)(c+32);
-    if ((c<L'a'||c>L'z') && (c<L'0'||c>L'9')) return false;
-    key+=c;
-  }
-  key+=L" ";
-  return wcsstr(list,key.c_str())!=NULL;
-}
-}
-bool IsPreviewImage(const wchar_t *name)
-{
-  return HasExt(name,L" jpg jpeg jpe jfif png apng gif bmp dib webp tif tiff ico avif heic heif jxl jp2 j2k jxr tga psd dds pcx dng cr2 cr3 nef arw raf orf rw2 pef ");
-}
-namespace {
 static bool IsFile(IInArchive *arc,UInt32 i)
 {
   bool value=false;
@@ -66,7 +46,7 @@ static UString ResolveHoneyview()
 // encrypted. Only the archive and entry paths belong on the command line.
 static UString HoneyviewTarget(const UString &source, UString path)
 {
-  if (!HasExt(source,L" zip cbz rar cbr 7z lzh tar ") || path.IsEmpty() ||
+  if (!NImage::HasExt(source,L" zip cbz rar cbr 7z lzh tar ") || path.IsEmpty() ||
       path.Find(L'"')>=0 || path.Find(L'|')>=0 || path.Find(L':')>=0)
     return UString();
   path.Replace(L'/',L'\\');

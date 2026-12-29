@@ -211,8 +211,9 @@ def run(lab):
     assert not menu(bad)
     for locked in (False, True):
         archive = lab / ('locked.7z' if locked else 'plain.7z')
-        args = ['-mhe=on', '-pTestPreview'] if locked else []
+        args = ['-mhe=on', '-p'] if locked else []
         subprocess.run([app / '7z.exe', 'a', *args, archive, pictures.name], cwd=lab,
+                       input=(uuid.uuid4().hex+'\n').encode()*2 if locked else None,
                        stdout=subprocess.DEVNULL, check=True, timeout=10)
         rows = menu(archive)
         assert (not rows if locked else rows[1:] == [pictures.name]), rows
@@ -281,6 +282,7 @@ def engine(lab, binary, viewer):
                       'Unverified viewer stub')
     work = lab / 'engine'
     work.mkdir()
+    (work/'Config').mkdir()
     shutil.copy2(binary, work / 'preview-test.exe')
     shutil.copy2(viewer, work / 'Honeyview.exe')
     shutil.copy2(lab / 'app/7z.dll', work)
@@ -291,12 +293,12 @@ def engine(lab, binary, viewer):
         file = work / name
         file.parent.mkdir(exist_ok=True)
         file.write_bytes(data)
-    for fmt, args in [('zip', []), ('zip', ['-pPreviewTest', '-mem=ZipCrypto']),
-                      ('zip', ['-pPreviewTest', '-mem=AES256']),
-                      ('7z', ['-ms=on']), ('7z', ['-pPreviewTest', '-ms=on'])]:
+    for fmt, args in [('zip', []), ('zip', ['-p', '-mem=ZipCrypto']),
+                      ('zip', ['-p', '-mem=AES256']),
+                      ('7z', ['-ms=on']), ('7z', ['-p', '-ms=on'])]:
         source = work / ('sample.' + fmt)
         subprocess.run([lab / 'app/7z.exe', 'a', '-t' + fmt, *args, source, *entries],
-                       cwd=work, check=True, timeout=15, stdout=subprocess.DEVNULL)
+                       input=b'PreviewTest\n'*2 if '-p' in args else None, cwd=work, check=True, timeout=15, stdout=subprocess.DEVNULL)
         images = work / 'images'
         images.mkdir()
         subprocess.run([work / 'preview-test.exe', '--menu-preview'], cwd=work,

@@ -44,19 +44,26 @@ bool CPasswordDialog::OnInit()
   SetItemText(IDT_PASSWORD_CP,Tr(L"密码编码：",L"Password encoding:"));
   SetItemText(IDC_REUSE,Tr(L"全部应用",L"Apply to all"));
   SetItemText(IDC_SKIP_ARCHIVE,Tr(L"跳过",L"Skip"));
-  SetItemText(IDT_ARCHIVE,retryMessage.IsEmpty()?archive:retryMessage+L"\r\n"+archive);
-  ShowItem_Bool(IDC_REUSE,batch);
-  ShowItem_Bool(IDC_SKIP_ARCHIVE,allowSkip);
-  if (!allowSkip) {
+  if (AssignmentCount) {
+    SetText(Tr(L"为选中任务指定密码",L"Assign password to selected tasks"));
+    UString hint=Tr(L"将用于本批中选定的 ",L"Applies to ");
+    hint.Add_UInt32(AssignmentCount);
+    hint+=Tr(L" 个任务。留空可清除指定密码。",
+        L" selected tasks in this batch. Leave blank to clear the assignment.");
+    SetItemText(IDT_ARCHIVE,hint);
+  } else SetItemText(IDT_ARCHIVE,retryMessage.IsEmpty()?archive:retryMessage+L"\r\n"+archive);
+  ShowItem_Bool(IDC_REUSE,!AssignmentCount && batch);
+  ShowItem_Bool(IDC_SKIP_ARCHIVE,!AssignmentCount && allowSkip);
+  if (AssignmentCount || !allowSkip) {
     RECT r;
     ::GetWindowRect(GetItem(IDC_SKIP_ARCHIVE), &r);
     ::MapWindowPoints(NULL, *this, (POINT *)&r, 2);
     ::SetWindowPos(GetItem(IDOK), NULL, r.left, r.top, 0, 0,
         SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
   }
-  ShowItem_Bool(IDT_PASSWORD_CP,zip);
-  ShowItem_Bool(IDC_PASSWORD_CP,zip);
-  FillCP(GetItem(IDC_PASSWORD_CP),true,passwordCP);
+  ShowItem_Bool(IDT_PASSWORD_CP,AssignmentCount || zip);
+  ShowItem_Bool(IDC_PASSWORD_CP,AssignmentCount || zip);
+  FillCP(GetItem(IDC_PASSWORD_CP),true,AssignmentCount ? AssignmentCP : passwordCP);
   CheckButton(IDX_PASSWORD_SHOW, ShowPassword);
   SetTextSpec();
   CModalDialog::OnInit();
@@ -86,7 +93,7 @@ bool CPasswordDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
     NDesk::FillPasswords(GetItem(IDE_PASSWORD_PASSWORD));
     return true;
   }
-  if (buttonID==IDC_SKIP_ARCHIVE && NDesk::allowSkip) {NDesk::skip=true;End(IDCANCEL);return true;}
+  if (buttonID==IDC_SKIP_ARCHIVE && !AssignmentCount && NDesk::allowSkip) {NDesk::skip=true;End(IDCANCEL);return true;}
   if (buttonID == IDX_PASSWORD_SHOW)
   {
     ReadControls();
@@ -99,7 +106,10 @@ bool CPasswordDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
 void CPasswordDialog::OnOK()
 {
   ReadControls();
-  NDesk::reuse=NDesk::batch && IsButtonCheckedBool(IDC_REUSE);
-  if (NDesk::zip) NDesk::passwordCP=NDesk::SelectedCP(GetItem(IDC_PASSWORD_CP));
+  if (AssignmentCount) AssignmentCP=NDesk::SelectedCP(GetItem(IDC_PASSWORD_CP));
+  else {
+    NDesk::reuse=NDesk::batch && IsButtonCheckedBool(IDC_REUSE);
+    if (NDesk::zip) NDesk::passwordCP=NDesk::SelectedCP(GetItem(IDC_PASSWORD_CP));
+  }
   CModalDialog::OnOK();
 }

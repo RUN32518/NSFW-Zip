@@ -372,7 +372,8 @@ private:
   void CreateViewButtons();
   void LayoutViewButtons(int width,int top,int height);
   bool DrawViewButton(const DRAWITEMSTRUCT &item);
-  void StartThumbnails();
+  void StartThumbnails(int pendingRows=0);
+  bool SetThumbnailCallback(LVITEMW &item);
   int _wheelDelta=0;
   unsigned _zoom=0;
   void StopThumbnails(bool retain=false);
@@ -463,6 +464,19 @@ public:
 
   CBoolVector _selectedStatusVector;
   CSelectedState _selectedState;
+  struct SearchBar {
+    HWND query=NULL, type=NULL, recursive=NULL, locate=NULL, close=NULL;
+    CSelectedState saved;
+    POINT origin={};
+    bool flat=false;
+    UInt32 mode=0;
+  } _search;
+  void HideSearch();
+  void CloseSearch(bool locate);
+  void FilterSearch();
+  int LayoutSearch(int width,int top,int unit);
+  bool SearchCommand(unsigned code,HWND control);
+  void RefreshSearch();
 
   UString _currentFolderPrefix;
   
@@ -552,7 +566,7 @@ public:
   void SetNewFolder(IFolderFolder *newFolder);
   void GetSelectedNames(UStringVector &selectedNames);
   void SaveSelectedState(CSelectedState &s);
-  HRESULT RefreshListCtrl(const CSelectedState &s);
+  HRESULT RefreshListCtrl(const CSelectedState &s, bool replacingArchive = false);
   HRESULT RefreshListCtrl_SaveFocused(bool onTimer = false);
 
   // UInt32 GetItem_Attrib(UInt32 itemIndex) const;
@@ -944,6 +958,9 @@ public:
   void GetFilePaths(const CRecordVector<UInt32> &indices, UStringVector &paths) const;
   void ExtractArchives();
   bool CanSwitchArchive() const;
+  bool CanSearch() const;
+  void OpenSearch();
+  bool SearchKey(const MSG &msg);
   bool IsArchiveKeyTarget(HWND target) const {
     return target==(HWND)_listView && target==::GetFocus() &&
         !ListView_GetEditControl(target) && CanSwitchArchive();

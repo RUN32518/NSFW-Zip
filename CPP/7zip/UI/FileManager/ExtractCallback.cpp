@@ -725,12 +725,18 @@ Z7_COM7F_IMF(CExtractCallbackImp::CryptoGetTextPassword(BSTR *password))
     const bool showPassword = NExtract::Read_ShowPassword();
     dialog.ShowPassword = showPassword;
     #endif
-    ProgressDialog->PrepareForPrompt();
 #ifdef NSFWZIP_PLANNER
-    NBatch::Interaction waiting(ProgressDialog->Tasks);
+    if (ProgressDialog->Tasks) {
+      NBatch::Interaction waiting(ProgressDialog->Tasks);
+      INT_PTR result=IDCANCEL;
+      ProgressDialog->RunPrompt([&](HWND owner) { result=dialog.Create(owner); });
+      if (result!=IDOK) return E_ABORT;
+    } else
 #endif
-    if (dialog.Create(*ProgressDialog) != IDOK)
-      return E_ABORT;
+    {
+      ProgressDialog->PrepareForPrompt();
+      if (dialog.Create(*ProgressDialog) != IDOK) return E_ABORT;
+    }
     Password = dialog.Password;
     PasswordIsDefined = true;
     #ifndef Z7_SFX

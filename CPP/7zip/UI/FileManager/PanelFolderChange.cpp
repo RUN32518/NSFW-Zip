@@ -30,6 +30,7 @@ using namespace NFind;
 
 void CPanel::ReleaseFolder()
 {
+  if (_search.query) HideSearch();
   DeleteListItems();
 
   _folder.Release();

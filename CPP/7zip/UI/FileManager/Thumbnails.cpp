@@ -9,7 +9,7 @@
 #include <condition_variable>
 #include <deque>
 #include <vector>
-#include <wincodec.h>
+#include "../Common/Thumbnail.h"
 #include <uxtheme.h>
 #pragma warning(pop)
 #include "../../../Common/AutoPtr.h"
@@ -113,79 +113,14 @@ bool CPanel::DrawViewButton(const DRAWITEMSTRUCT &item)
 
 namespace {
 // Only one entry is expanded at a time. Never write decrypted bytes to disk.
-const unsigned kMaxBytes=32u<<20;
 const unsigned kMaxSlots=512;
 const int kSizes[]={16,32,64,128,256};
 const UINT kRefresh=6381;
 const DWORD kRetainMs=30000;
 
-WICBitmapTransformOptions Orientation(IWICBitmapFrameDecode *frame)
-{
-  CMyComPtr<IWICMetadataQueryReader> reader;
-  if (FAILED(frame->GetMetadataQueryReader(&reader))) return WICBitmapTransformRotate0;
-  const WICBitmapTransformOptions transforms[]={
-    WICBitmapTransformRotate0, WICBitmapTransformFlipHorizontal, WICBitmapTransformRotate180,
-    WICBitmapTransformFlipVertical,
-    (WICBitmapTransformOptions)(WICBitmapTransformRotate90|WICBitmapTransformFlipHorizontal),
-    WICBitmapTransformRotate90,
-    (WICBitmapTransformOptions)(WICBitmapTransformRotate270|WICBitmapTransformFlipHorizontal),
-    WICBitmapTransformRotate270};
-  for (const wchar_t *key : {L"/app1/ifd/{ushort=274}",L"/ifd/{ushort=274}"}) {
-    PROPVARIANT v={};
-    reader->GetMetadataByName(key,&v);
-    const unsigned n=v.vt==VT_UI2?v.uiVal:0;
-    PropVariantClear(&v);
-    if (n && n<=8) return transforms[n-1];
-  }
-  return WICBitmapTransformRotate0;
-}
-typedef std::vector<Byte> Bytes;
-
-bool Decode(IWICImagingFactory *factory,Bytes &bytes,int side,Bytes &pixels)
-{
-  CMyComPtr<IWICStream> stream;
-  CMyComPtr<IWICBitmapDecoder> decoder;
-  CMyComPtr<IWICBitmapFrameDecode> frame;
-  CMyComPtr<IWICBitmapScaler> scaler;
-  CMyComPtr<IWICFormatConverter> converter;
-  UINT w=0,h=0;
-  if (bytes.empty() || FAILED(factory->CreateStream(&stream)) ||
-      FAILED(stream->InitializeFromMemory(bytes.data(),(DWORD)bytes.size())) ||
-      FAILED(factory->CreateDecoderFromStream(stream,NULL,WICDecodeMetadataCacheOnDemand,&decoder)) ||
-      FAILED(decoder->GetFrame(0,&frame)) || FAILED(frame->GetSize(&w,&h)) ||
-      !w || !h || w>65535 || h>65535 || (UInt64)w*h>64000000) return false;
-  CMyComPtr<IWICBitmapSource> embedded;
-  CMyComPtr<IWICBitmapFlipRotator> rotated;
-  IWICBitmapSource *source=frame;
-  UINT tw=0,th=0;
-  if (SUCCEEDED(frame->GetThumbnail(&embedded)) && embedded &&
-      SUCCEEDED(embedded->GetSize(&tw,&th)) && tw && th && tw<=w && th<=h &&
-      (std::max)(tw,th)>=(unsigned)side) {
-    source=embedded;
-    w=tw;
-    h=th;
-  }
-  const WICBitmapTransformOptions transform=Orientation(frame);
-  if (transform!=WICBitmapTransformRotate0 && SUCCEEDED(factory->CreateBitmapFlipRotator(&rotated)) &&
-      SUCCEEDED(rotated->Initialize(source,transform))) {
-    source=rotated;
-    if ((unsigned)transform&1) std::swap(w,h);
-  }
-  const UINT longest=(std::max)(w,h);
-  w=(std::max)(1u,w*(UINT)side/longest);
-  h=(std::max)(1u,h*(UINT)side/longest);
-  if (FAILED(factory->CreateBitmapScaler(&scaler)) ||
-      FAILED(scaler->Initialize(source,w,h,WICBitmapInterpolationModeFant)) ||
-      FAILED(factory->CreateFormatConverter(&converter)) ||
-      FAILED(converter->Initialize(scaler,GUID_WICPixelFormat32bppPBGRA,
-        WICBitmapDitherTypeNone,NULL,0,WICBitmapPaletteTypeCustom))) return false;
-  const UINT stride=(UINT)side*4;
-  pixels.resize((size_t)side*stride);
-  UINT off=(((UINT)side-h)/2)*stride+(((UINT)side-w)/2)*4;
-  if (SUCCEEDED(converter->CopyPixels(NULL,stride,(UINT)pixels.size()-off,pixels.data()+off))) return true;
-  pixels.clear();
-  return false;
-}
+using NThumbnail::Bytes;
+using NThumbnail::Decode;
+using NThumbnail::kMaxBytes;
 
 struct Job {
   UInt32 real;
@@ -515,10 +450,23 @@ void CPanel::StopThumbnails(bool retain)
   }
 }
 
-void CPanel::StartThumbnails()
+bool CPanel::SetThumbnailCallback(LVITEMW &item)
+{
+  // lParam follows the entry through sorting. The parent row uses the
+  // extra slot at the end, even when the parent link is hidden.
+  unsigned key=(unsigned)item.lParam;
+  if (key==kParentIndex) key=(unsigned)_thumbs->items.size()-1;
+  if (key>=_thumbs->items.size()) return false;
+  _thumbs->items[key].original=item.iImage;
+  item.iImage=I_IMAGECALLBACK;
+  return true;
+}
+
+void CPanel::StartThumbnails(int pendingRows)
 {
   if (_listViewMode!=0 || !_folder || (_thumbs && _thumbs->attached)) return;
-  const int count=ListView_GetItemCount((HWND)_listView);
+  const int existing=ListView_GetItemCount((HWND)_listView);
+  const int count=pendingRows ? pendingRows : existing;
   if (count<=0) return;
   if (!_zoom) _zoom=NDesk::Read(L"ThumbnailSize",64);
   if (_zoom!=16 && _zoom!=32 && _zoom!=64 && _zoom!=128 && _zoom!=256) _zoom=64;
@@ -557,18 +505,14 @@ void CPanel::StartThumbnails()
   s.attached=true;
   s.first=s.last=-1;
   s.step=s.side+3*IconSize();
-  _listView.SetRedraw(false);
-  for (int i=0;i<count;i++) {
+  if (!pendingRows) _listView.SetRedraw(false);
+  for (int i=0;i<existing;i++) {
     LVITEMW item={};
     item.mask=LVIF_IMAGE|LVIF_PARAM;
     item.iItem=i;
     if (!ListView_GetItem((HWND)_listView,&item)) continue;
-    unsigned key=(unsigned)item.lParam;
-    if (key==kParentIndex) key=(unsigned)count;
-    if (key>(unsigned)count) continue;
-    s.items[key].original=item.iImage;
+    if (!SetThumbnailCallback(item)) continue;
     item.mask=LVIF_IMAGE;
-    item.iImage=I_IMAGECALLBACK;
     ListView_SetItem((HWND)_listView,&item);
   }
   s.system=ListView_GetImageList((HWND)_listView,LVSIL_NORMAL);
@@ -578,6 +522,8 @@ void CPanel::StartThumbnails()
   s.spacing=(DWORD)ListView_SetIconSpacing((HWND)_listView,cell,s.step);
   if (s.folder) ::SetTimer(*this,kRefresh,40,NULL);
   else ::KillTimer(*this,kRefresh);
+  // RefreshListCtrl sorts and lays out pending rows at the final spacing.
+  if (pendingRows) return;
   ListView_Arrange((HWND)_listView,LVA_DEFAULT);
   _listView.SetRedraw(true);
   _listView.InvalidateRect(NULL,true);

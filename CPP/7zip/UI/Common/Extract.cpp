@@ -31,6 +31,42 @@ using namespace NFile;
 using namespace NDir;
 
 
+#ifdef NSFWZIP_PLANNER
+namespace {
+// A per-task choice temporarily shadows an earlier Apply to all, including
+// its ZIP encoding. Restore it even on early exits or a skipped retry.
+struct TaskPassword {
+  CExtractCallbackImp &callback;
+  UString_Wipe previous;
+  UInt32 cp;
+  bool assigned=false, reuse;
+  TaskPassword(CExtractCallbackImp &cb,NBatch::Board *board,unsigned index):
+      callback(cb),cp(NDesk::passwordCP),reuse(NDesk::reuse) {
+    if (!board) return;
+    UString_Wipe value;
+    UInt32 encoding;
+    if (!board->PasswordFor(index,value,encoding)) return;
+    if (reuse) static_cast<UString &>(previous)=cb.Password;
+    cb.Password.Wipe_and_Empty();
+    cb.Password=value;
+    cb.PasswordIsDefined=true;
+    NDesk::passwordCP=encoding;
+    NDesk::reuse=false;
+    assigned=true;
+  }
+  ~TaskPassword() {
+    // A new explicit Apply to all from a correction takes precedence.
+    if (!assigned || NDesk::reuse) return;
+    callback.Password.Wipe_and_Empty();
+    if (reuse) callback.Password=previous;
+    callback.PasswordIsDefined=reuse;
+    NDesk::reuse=reuse;
+    NDesk::passwordCP=cp;
+  }
+};
+}
+#endif
+
 static void SetErrorMessage(const char *message,
     const FString &path, HRESULT errorCode,
     UString &s)
@@ -482,17 +518,19 @@ HRESULT Extract(
     NDesk::retryMessage.Empty();
     if (tasks>1 && !NDesk::reuse)
     {
-      desktop->Password.Empty();
+      desktop->Password.Wipe_and_Empty();
       desktop->PasswordIsDefined=false;
       NDesk::passwordCP=initialPasswordCP;
     }
+    TaskPassword taskPassword(*desktop,board,i);
     ecs->CompletedItems.Free();
     const UInt64 beforePackSize=totalPackSize;
 retryArchive:
     if (NDesk::retry)
     {
+      if (taskPassword.assigned) board->ForgetPassword(i);
       NDesk::reuse=false;
-      desktop->Password.Empty();
+      desktop->Password.Wipe_and_Empty();
       desktop->PasswordIsDefined=false;
       totalPackSize=beforePackSize;
     }

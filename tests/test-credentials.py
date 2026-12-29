@@ -178,7 +178,7 @@ def exercise(case,files,actions,expected,dialog=False,success=True):
     finally:
         if p.poll() is None: p.kill();p.wait()
 
-def file_manager():
+def file_manager(use_vault=True):
     import psutil
     src=make("browse","日本語のテスト.txt","cp932")
     before=digest(src.read_bytes())
@@ -216,7 +216,7 @@ def file_manager():
                 time.sleep(.12)
                 click(main,903)
                 v=wait_for(p.pid,lambda h:get(h,108) and get(h,109))
-                assert send(get(v,101),0x1004,0,None)==4
+                assert send(get(v,101),0x1004,0,None)==(4 if use_vault else 0)
                 click(v,2)
                 time.sleep(.15)
                 click(main,1073)
@@ -225,10 +225,10 @@ def file_manager():
                 assert user.GetMenuItemCount(menu)==8
                 for _ in range(12):
                     if user.GetMenuState(menu,3,0x400)&128: break
-                    user.PostMessageW(main,256,40,0)
+                    assert user.PostMessageW(popup,256,40,0x1500001)
                     time.sleep(.095)
                 else: raise AssertionError("GBK menu selection failed")
-                user.PostMessageW(main,256,13,0)
+                assert user.PostMessageW(popup,256,13,0x1c0001)
                 time.sleep(.35)
                 expected=936
                 file_manager.opened=True
@@ -272,7 +272,7 @@ def rar_cases():
                 plain=name.replace("-hpsw","-psw")
                 assert tree(OUT/name/name)==tree(OUT/plain/plain)
 
-def suite(key):
+def suite(key,use_vault=True):
     for i,(cp,text) in enumerate([("ascii","plain.txt"),("utf8","资料😀.txt"),("gbk","简体中文说明文件.txt"),
             ("cp932","日本語のテスト.txt"),("cp950","繁體中文測試檔案.txt"),("cp949","한국어테스트.txt")]):
         exercise("auto-"+cp,[make(str(i),text,cp)],[],[text])
@@ -285,15 +285,20 @@ def suite(key):
     b=make("b","b.txt",pw=password.encode("gbk"))
     d=make("c","作品.txt",pw=other.encode("cp932"),flag=True)
     ab=["日本語のテスト.txt","b.txt"]
-    exercise("vault",[a],[(password,936,"create","select","show")],ab[:1],True)
-    exercise("manual",[a,b],[(password,936,"select","remember"),(password,936)],ab)
+    if use_vault:
+        exercise("vault",[a],[(password,936,"create","select","show")],ab[:1],True)
+        exercise("manual",[a,b],[(password,936,"select","remember"),(password,936)],ab)
+    else:
+        print("SKIP vault storage, selection and show-password persistence",flush=True)
+        exercise("manual",[a,b],[(password,936),(password,936)],ab)
     long_pw=secrets.token_hex(100)+"! + － "
     long_zip=make("long","long.txt",pw=long_pw.encode())
     exercise("long-password",[long_zip],[(long_pw,65001)],["long.txt"])
     exercise("encoding-retry",[b],[(password,1252),(password,936)],ab[1:])
     exercise("ordinary-retry",[a],[(other,936),(password,936)],ab[:1],True)
     exercise("retry",[a],[(other,936),(password,936)],ab[:1])
-    exercise("reuse",[a,b,d],[(password,936,"reuse"),(other,932,"select","edit")],ab+["作品.txt"])
+    correction=(other,932,"select","edit") if use_vault else (other,932)
+    exercise("reuse",[a,b,d],[(password,936,"reuse"),correction],ab+["作品.txt"])
     exercise("skip",[a,b],["skip",(password,936)],ab[1:],success=False)
     for act in ["cancel","close","escape"]:
         exercise(act,[a,b],[act],[],success=False)
@@ -327,8 +332,9 @@ if __name__=="__main__":
             except FileNotFoundError: saved[reg,n]=None
     try:
         for n in ["FileCP","PasswordCP","PreviewUncertain"]: winreg.SetValueEx(key,n,0,winreg.REG_DWORD,0)
-        suite(key)
-        file_manager()
+        use_vault="--no-vault" not in sys.argv
+        suite(key,use_vault)
+        file_manager(use_vault)
         rar_cases()
     finally:
         if blob and vault.exists() and vault.read_bytes()==blob: vault.unlink()

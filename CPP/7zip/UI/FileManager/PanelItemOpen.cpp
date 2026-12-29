@@ -517,6 +517,10 @@ HRESULT CPanel::OpenAsArc(IInStream *inStream,
   if (replace)
   {
     // The candidate owns a separate stream. Commit only after a successful open.
+    // Discard the old rows before detaching the thumbnail list. Otherwise
+    // StopThumbnails would restore every system icon just to delete it.
+    if (_listViewMode == 0)
+      DeleteListItems();
     CloseOpenFolders();
     folderLink.ParentFolderPath = fs2us(tempFileInfo.FolderPath);
   }

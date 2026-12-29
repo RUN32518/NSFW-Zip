@@ -208,6 +208,7 @@ CApp g_App;
 static bool TranslateArchiveKey(const MSG &msg)
 {
   if (msg.message!=WM_KEYDOWN && msg.message!=WM_SYSKEYDOWN) return false;
+  if (g_App.GetFocusedPanel().SearchKey(msg)) return true;
   const NDesk::ArchiveKeys &keys=NDesk::archiveKeys;
   if (!keys.Active(g_App.NumPanels) || !msg.hwnd || msg.wParam>255 ||
       (::GetKeyState(VK_LWIN)&0x8000) || (::GetKeyState(VK_RWIN)&0x8000)) return false;

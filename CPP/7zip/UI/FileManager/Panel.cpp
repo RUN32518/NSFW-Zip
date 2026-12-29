@@ -149,6 +149,7 @@ LRESULT CPanel::OnMessage(UINT message, WPARAM wParam, LPARAM lParam)
       if (lParam && DrawViewButton(*(const DRAWITEMSTRUCT *)lParam)) return TRUE;
       break;
     case WM_TIMER:
+      if (wParam==6440) { RefreshSearch(); return 0; }
       if (wParam==6381) { UpdateThumbnails(); return 0; }
       OnTimer();
       return 0;
@@ -608,6 +609,7 @@ bool CPanel::OnCreate(CREATESTRUCT * /* createStruct */)
 
 void CPanel::OnDestroy()
 {
+  if (_search.query) HideSearch();
   StopThumbnails();
   if (_tip) ::DestroyWindow(_tip);
   for (HICON icon : _viewIcons) if (icon) ::DestroyIcon(icon);
@@ -647,7 +649,8 @@ void CPanel::ChangeWindowSize(int xSize, int ySize)
     _headerComboBox.Move(kStartXPos, 2,
         MyMax(xSize - kStartXPos - 10, kStartXPos), 0);
   }
-  _listView.Move(0, kHeaderSize, xSize, yListViewSize);
+  const int bar=LayoutSearch(xSize,kHeaderSize,kStatusBarSize);
+  _listView.Move(0,kHeaderSize+bar,xSize,MyMax(0,yListViewSize-bar));
   LayoutViewButtons(xSize,kHeaderSize+yListViewSize,kStatusBarSize);
   // _statusBar2.MoveWindow(0, kHeaderSize + yListViewSize + kStatusBarSize, xSize, kStatusBar2Size);
   // _statusBar.MoveWindow(0, 100, xSize, kStatusBarSize);
@@ -739,6 +742,7 @@ bool CPanel::OnNotify(UINT /* controlID */, LPNMHDR header, LRESULT &result)
 
 bool CPanel::OnCommand(unsigned code, unsigned itemID, LPARAM lParam, LRESULT &result)
 {
+  if (_search.query && lParam && SearchCommand(code,(HWND)lParam)) { result=0; return true; }
   if (code==BN_CLICKED && lParam && ((HWND)lParam==_views[0] || (HWND)lParam==_views[1] || (HWND)lParam==_unlock))
   {
     if ((HWND)lParam==_unlock) UnlockThumbnails();
@@ -927,6 +931,7 @@ void CPanel::SetListViewMode(UInt32 index)
 
 void CPanel::ChangeFlatMode()
 {
+  if (_search.query) CloseSearch(false);
   _flatMode = !_flatMode;
   if (!_parentFolders.IsEmpty())
     _flatModeForArc = _flatMode;
@@ -1063,7 +1068,11 @@ void CPanel::ExtractArchives()
     Get_ItemIndices_Operated(selected);
     UInt32 count = 0;
     const CFolderLink &link = _parentFolders.Front();
-    if (_parentFolders.Size() == 1 && !link.IsVirtual && !link.FilePath.IsEmpty()
+    if (_search.query && selected.IsEmpty()) {
+      MessageBox_Error_LangID(IDS_SELECT_FILES);
+      return;
+    }
+    if (!_search.query && _parentFolders.Size() == 1 && !link.IsVirtual && !link.FilePath.IsEmpty()
         && GetFolderPath(_folder).IsEmpty() && _folder->GetNumberOfItems(&count) == S_OK
         && (selected.IsEmpty() || selected.Size() == count))
     {

@@ -232,13 +232,16 @@ def encrypted(name):
     return folder, expected, {}, len(data)
 
 
-def extract(name, folder, expected, index, rep, mode=None):
+def extract(name, folder, expected, index, rep, mode=None, *, measure_disk=False):
     out = work/'output'
     if out.exists():
         raise FileExistsError(out)
     args = ['x', '-y', '-an', '-ai!' + folder.name + r'\*', '-o' + str(out)]
     if mode:
         args = [mode, next(folder.iterdir()), '--output', out]
+    if measure_disk:
+        archive, = folder.iterdir()
+        start_reads = disk_reads()
     with Process(extractors[index], *args) as p:
         delay = 0
         if name.startswith('aes'):
@@ -247,15 +250,22 @@ def extract(name, folder, expected, index, rep, mode=None):
                 raise RuntimeError('password control')
             delay = now() - p.start
             u.PostMessageW(dialog, 273, 1, 0)
-        peak = 0
+        peak = peak_handles = 0
         while k.WaitForSingleObject(p.h, 10) == 258:
             if now() - p.start > 240:
                 raise TimeoutError(p.pid)
             try:
                 peak = max(peak, p.proc.memory_info().peak_wset)
+                if measure_disk:
+                    peak_handles = max(peak_handles, p.proc.num_handles())
             except psutil.NoSuchProcess:
                 break
         result = p.finish()
+        if measure_disk:
+            result['diskBytes'] = disk_reads()-start_reads
+            result['sampledPeakHandles'] = peak_handles
+            if not exclusive(archive):
+                raise AssertionError('Archive still open after extraction')
         result.update(seconds=round(result['wall'] - delay, 5), prompt=round(delay, 5),
                       peakMiB=round(peak/MiB, 1))
     actual = {p.relative_to(out).as_posix(): sha(p) for p in out.rglob('*') if p.is_file()}
@@ -362,6 +372,8 @@ def list_ready(p, count):
 def stats(p):
     info = p.proc.memory_info()
     return dict(peakMiB=round(info.peak_wset/MiB, 1), rssMiB=round(info.rss/MiB, 1),
+                privateMiB=round(info.private/MiB, 1), gdi=u.GetGuiResources(p.h, 0),
+                user=u.GetGuiResources(p.h, 1),
                 handles=p.proc.num_handles(), threads=p.proc.num_threads(),
                 readMiB=round(p.proc.io_counters().read_bytes/MiB, 1))
 
@@ -371,7 +383,7 @@ def key(view, vk):
     u.PostMessageW(view, 257, vk, 0)
 
 
-def browser(path, count, index, rep):
+def browser(path, count, index, rep, *, thumbnails=False):
     with Process(managers[index], path) as p:
         h, view = p.wait_for(lambda: list_ready(p, count))
         result = dict(open=round(now()-p.start, 4))
@@ -391,7 +403,7 @@ def browser(path, count, index, rep):
                 if i == 0:
                     send(h, 273, 700, None)
                     result['iconsCommand'] = round(now()-start, 4)
-                    if not index:
+                    if not index and not thumbnails:
                         break
                 else:
                     key(view, 35)
@@ -419,8 +431,51 @@ def browser(path, count, index, rep):
 
 
 def close_manager(p, h, index):
-    u.PostMessageW(h, 16, 0, 0)
+    if not u.PostMessageW(h, 16, 0, 0):
+        raise c.WinError()
     p.finish(10)
+
+
+def main_wait_chain(p):
+    """Best-effort Windows WCT snapshot on timeout. Never log object names."""
+    # wct.h: WAITCHAIN_NODE_INFO, WCT_MAX_NODE_COUNT. Follow only waits
+    # inside the benchmark process. No COM callbacks or stack/memory dumps.
+    class Lock(c.Structure):
+        _fields_ = [('name', w.WCHAR * 128), ('timeout', c.c_int64), ('alertable', w.BOOL)]
+
+    class Thread(c.Structure):
+        _fields_ = [('pid', w.DWORD), ('tid', w.DWORD), ('wait', w.DWORD), ('switches', w.DWORD)]
+
+    class Object(c.Union):
+        _fields_ = [('lock', Lock), ('thread', Thread)]
+
+    class Node(c.Structure):
+        _fields_ = [('kind', w.DWORD), ('status', w.DWORD), ('obj', Object)]
+
+    kinds = ('', 'critical-section', 'send-message', 'mutex', 'alpc', 'com', 'thread-wait',
+             'process-wait', 'thread', 'com-activation', 'unknown', 'socket', 'smb')
+    statuses = ('', 'no-access', 'running', 'blocked', 'pid-only', 'rpcss-pid-only',
+                'owned', 'not-owned', 'abandoned', 'unknown', 'error')
+    api = c.WinDLL('advapi32', use_last_error=True)
+    api.OpenThreadWaitChainSession.restype = ptr
+    session = ptr(api.OpenThreadWaitChainSession(0, None))
+    if not session:
+        raise c.WinError(c.get_last_error())
+    try:
+        nodes = (Node * 16)()
+        count, cycle = w.DWORD(len(nodes)), w.BOOL()
+        if not api.GetThreadWaitChain(session, ptr(), 0, p.tid, c.byref(count), nodes, c.byref(cycle)):
+            raise c.WinError(c.get_last_error())
+        chain = []
+        for node in nodes[:count.value]:
+            row = dict(kind=kinds[node.kind] if node.kind < len(kinds) else node.kind,
+                       status=statuses[node.status] if node.status < len(statuses) else node.status)
+            if node.kind == 8 and node.obj.thread.pid == p.pid:
+                row['tid'] = node.obj.thread.tid
+            chain.append(row)
+        return dict(cycle=bool(cycle.value), nodes=chain)
+    finally:
+        api.CloseThreadWaitChainSession(session)
 
 
 def browse_repeated(path, count):
@@ -470,11 +525,62 @@ def cycles(folder, index, rep):
                                      medianClose=statistics.median(v['close'] for v in samples)))
 
 
-def navigation(folder, rep, count=20):
+def check_recovery(p, h, view, files):
+    """Sample the same ZIP in three states without trimming the process heap."""
+    p.wait_for(lambda: files[0].name in label(h) and pixels(view, MARKERS[0]) > 16000)
+    time.sleep(1)
+    result = dict(icons=stats(p))
+    send(h, 273, 703, None)
+    result['hidden'] = stats(p)
+    # The thumbnail cache survives a details toggle for 30 seconds.
+    time.sleep(33)
+    result['details33s'] = stats(p)
+    send(h, 273, 735, None)
+    p.wait_for(lambda: list_ready(p, 2) and all(exclusive(path) for path in files))
+    time.sleep(3)
+    result['folder3s'] = stats(p)
+    # Up focuses the archive we just left. Reopen it in the same process.
+    send(h, 273, 541, None)
+    p.wait_for(lambda: files[0].name in label(h) and list_ready(p, 10000))
+    send(h, 273, 700, None)
+    p.wait_for(lambda: pixels(view, MARKERS[0]) > 16000)
+    result['reopened'] = stats(p)
+    isolation.verify()
+    return result
+
+
+def set_ui_affinity(p, h, mask):
+    """Limit only the benchmark window's thread, leaving its workers free."""
+    api = c.WinDLL('kernel32', use_last_error=True)
+    api.OpenThread.restype = ptr
+    api.SetThreadAffinityMask.restype = c.c_size_t
+    owner = w.DWORD()
+    tid = u.GetWindowThreadProcessId(w.HWND(h), c.byref(owner))
+    isolation.require(owner.value == p.pid and tid == p.tid, 'Unexpected window owner')
+    thread = ptr(api.OpenThread(0x20 | 0x40, False, tid))  # SET / QUERY_INFORMATION
+    if not thread:
+        raise c.WinError(c.get_last_error())
+    try:
+        isolation.require(api.GetProcessIdOfThread(thread) == p.pid, 'Unexpected thread owner')
+        previous = api.SetThreadAffinityMask(thread, c.c_size_t(mask))
+        if not previous:
+            raise c.WinError(c.get_last_error())
+        return previous
+    finally:
+        api.CloseHandle(thread)
+
+
+def navigation(folder, rep, count=20, *, index=1, close_during_read=False, soak=False,
+               icon_delay_ms=None, cpus=None):
     """Large-list state and stage-four navigation while thumbnails are active."""
     files = sorted(folder.iterdir())
-    with Process(managers[1], files[0]) as p:
+    if close_during_read and count % 2 == 0:
+        raise ValueError('End on the solid 7z with an odd number of switches')
+    if soak and (count <= 500 or count % 2 or close_during_read):
+        raise ValueError('Soak needs an even count over 500 and a normal exit')
+    with Process(managers[index], files[0]) as p:
         h, view = p.wait_for(lambda: list_ready(p, 10000))
+        opened = now()-p.start
         send(h, 273, 703, None)
         u.ShowWindow(h, 9)
         u.MoveWindow(h, 0, 0, 1000, 700, True)
@@ -500,19 +606,107 @@ def navigation(folder, rep, count=20):
         p.wait_for(lambda: pixels(view, MARKERS[0]) > 16000)
         before = stats(p)
         samples = []
+        recovery = {}
+        if cpus:
+            k.GetActiveProcessorGroupCount.restype = w.WORD
+            isolation.require(k.GetActiveProcessorGroupCount() == 1 and
+                              set(cpus).issubset(p.proc.cpu_affinity()), 'Unavailable logical CPU')
+            # Each block includes the same number of switches in both directions.
+            block = 8
+            count = block * len(cpus)
+        if soak:
+            journal = work / f'soak-{index}-{rep}.jsonl'
+            def checkpoint(row):
+                with journal.open('a', encoding='utf8') as log:
+                    print(json.dumps(row), file=log)
+            checkpoint(dict(pid=p.pid, open=opened, binaries=report['binaries'], samples=report['samples']))
+            recovery['initial'] = check_recovery(p, h, view, files)
+            checkpoint(dict(initial=recovery['initial']))
+        started = now()
+        pause = 0
         for j in range(count):
+            if soak and j == count-500:
+                paused = now()
+                recovery['afterSwitches'] = j
+                recovery['late'] = check_recovery(p, h, view, files)
+                pause = now()-paused
+                checkpoint(dict(late=recovery['late'], paused=pause))
             old, new = files[j % 2], files[1-j % 2]
+            if cpus and j % block == 0:
+                cpu = cpus[j // block]
+                previous = set_ui_affinity(p, h, 1 << cpu)
+                if j == 0:
+                    original_mask = previous
             start = now()
             send(h, 273, 741 if j % 2 else 742, None)
             p.wait_for(lambda: new.name in label(h) and list_ready(p, 10000) and exclusive(old))
-            samples.append(dict(switch=round(now()-start, 4), **stats(p)))
-            time.sleep(.06)
-        time.sleep(.5)
-        after = stats(p)
-        send(h, 273, 703, None)
-        close_manager(p, h, 1)
-    record('navigation', 1, rep, dict(before=before, after=after, cycles=samples,
-                                     medianSwitch=statistics.median(v['switch'] for v in samples)))
+            switched = now()
+            samples.append(dict(switch=round(switched-start, 4), **stats(p)))
+            if cpus:
+                samples[-1]['uiCpu'] = cpu
+            if (j+1) % 100 == 0:
+                if soak:
+                    checkpoint(dict(completed=j+1, elapsed=now()-started-pause, cycles=samples[-100:]))
+                    isolation.verify()
+                print(report['programs'][index], j+1, samples[-1], flush=True)
+            if j+1 != count or icon_delay_ms is None:
+                time.sleep(.06)
+        elapsed = now()-started-pause
+        if cpus:
+            set_ui_affinity(p, h, original_mask)
+        if icon_delay_ms is None:
+            time.sleep(.5)
+        elif icon_delay_ms:
+            time.sleep(max(0, switched+icon_delay_ms/1000-now()))
+        # Preserve completed switches even when shutdown fails. Never count
+        # such a run as a successful benchmark or relax the exit timeout.
+        metrics = dict(before=before, after=stats(p), cycles=samples, seconds=round(elapsed, 4),
+                       medianSwitch=statistics.median(v['switch'] for v in samples))
+        if soak:
+            metrics.update(recovery=recovery, open=opened, processSeconds=now()-p.start)
+        if icon_delay_ms is not None:
+            metrics.update(iconDelayMs=icon_delay_ms, actualDelayMs=round((now()-switched)*1000, 2))
+        elif close_during_read:
+            # Exercise the worker's cancellation path. Wait for actual read
+            # progress on the solid block, well before the last page is ready.
+            p.wait_for(lambda: pixels(view, MARKERS[0]) > 16000)
+            initial = p.proc.io_counters().read_bytes
+            key(view, 35)
+            p.wait_for(lambda: p.proc.io_counters().read_bytes - initial >= 8*MiB)
+            area = pixels(view, MARKERS[1])
+            delta = p.proc.io_counters().read_bytes - initial
+            if delta >= files[1].stat().st_size // 2 or area >= 16000:
+                raise AssertionError('Missed the in-flight solid read')
+            metrics['endReadMiB'] = round(delta/MiB, 1)
+        else:
+            send(h, 273, 703, None)
+        start = now()
+        try:
+            close_manager(p, h, index)
+            metrics['close'] = round(now()-start, 4)
+            metrics['exclusive'] = [exclusive(path) for path in files]
+            if not all(metrics['exclusive']):
+                raise AssertionError('Archive still open after navigation')
+        except Exception as error:
+            metrics.setdefault('close', round(now()-start, 4))
+            if 'exclusive' not in metrics:
+                metrics['exclusive'] = [exclusive(path) for path in files]
+            if k.WaitForSingleObject(p.h, 0) == 258:
+                try:
+                    metrics['mainWait'] = main_wait_chain(p)
+                except (OSError, AttributeError) as diagnostic:
+                    metrics['waitError'] = getattr(diagnostic, 'winerror', None)
+                try:
+                    metrics['pending'] = stats(p)
+                    metrics['visibleWindows'] = len(handles(p.pid))
+                    metrics['hung'] = bool(u.IsHungAppWindow(h))
+                except psutil.Error:
+                    pass  # The process may have exited during diagnostics.
+            record('navigation-failed', index, rep, dict(metrics, error=type(error).__name__,
+                   window=bool(u.IsWindow(h))))
+            raise
+    case = 'navigation-soak' if soak else 'navigation'
+    record('navigation-cpus' if cpus else case, index, rep, metrics)
 
 
 def task_list():
@@ -571,6 +765,106 @@ def verify_images(folder, expected):
         remove_generated(target)
 
 
+def disk_reads():
+    # System-wide, including unrelated reads. Do not conflate this with
+    # process logical I/O, or infer device-cache misses from this counter.
+    return psutil.disk_io_counters(nowrap=False).read_bytes
+
+
+def fresh_archive(src, dest, warm, expected):
+    isolation.local(src, work)
+    isolation.local(dest, work)
+    # COPY_FILE_NO_BUFFERING | COPY_FILE_FAIL_IF_EXISTS. Do not hash the
+    # new cold file until the operation being timed has finished.
+    copy = c.WinDLL('kernel32', use_last_error=True).CopyFileExW
+    copy.argtypes = [w.LPCWSTR, w.LPCWSTR, ptr, ptr, ptr, w.DWORD]
+    copy.restype = w.BOOL
+    if not copy(str(src), str(dest), None, None, None, 0x1001):
+        raise c.WinError(c.get_last_error())
+    if warm:
+        isolation.require(sha(dest) == expected, 'Warm copy mismatch')
+
+
+def cache_browse(paths, index, rep, state):
+    first, target = paths
+    start_reads = disk_reads()
+    with Process(managers[index], first) as p:
+        h, view = p.wait_for(lambda: list_ready(p, 10000))
+        measures = dict(archive=first.name, target=target.name, open=round(now()-p.start, 5),
+                        openDiskBytes=disk_reads()-start_reads)
+        send(h, 273, 703, None)
+        u.ShowWindow(h, 9)
+        u.MoveWindow(h, 0, 0, 1000, 700, True)
+        for cmd in (713, 710):
+            send(h, 273, cmd, None)
+        key(view, 36)
+        p.wait_for(lambda: send(view, 0x100c, -1, 1) == 0)
+        start = now()
+        send(h, 273, 700, None)
+        p.wait_for(lambda: pixels(view, MARKERS[0]) > 16000)
+        measures['first'] = round(now()-start, 5)
+        time.sleep(.15)
+        # The other archive has never been opened in this process.
+        base = disk_reads()
+        start = now()
+        send(h, 273, 742 if target.name == 'b.7z' else 741, None)
+        p.wait_for(lambda: target.name in label(h) and list_ready(p, 10000) and exclusive(first))
+        switched = now()
+        measures.update(switch=round(switched-start, 5), switchDiskBytes=disk_reads()-base)
+        p.wait_for(lambda: pixels(view, MARKERS[0]) > 16000)
+        visible = now()
+        measures.update(thumbAfterSwitch=round(visible-switched, 5),
+                        switchToVisible=round(visible-start, 5), **stats(p))
+        send(h, 273, 703, None)
+        close_manager(p, h, index)
+    isolation.require(all(exclusive(path) for path in paths), 'Browse source still open')
+    record(state+'-browse', index, rep, measures)
+
+
+def cache_comparison(folder, *, browse_only=False):
+    files = sorted(folder.iterdir())
+    inputs = report['samples']['pictures']['input']
+    with zipfile.ZipFile(files[0]) as z:
+        expected = {f.filename: hashlib.sha256(z.read(f)).hexdigest() for f in z.infolist()}
+    isolation.require(fingerprint(expected) == report['samples']['pictures']['output'], 'Unexpected PNGs')
+    # Check that unbuffered copies really cause disk reads on this host.
+    # No system cache flush, process trimming or administrator privileges.
+    probe = work/'probe.zip'
+    fresh_archive(files[0], probe, False, None)
+    reads = []
+    for _ in range(2):
+        base = disk_reads()
+        isolation.require(sha(probe) == inputs[files[0].name], 'Probe copy mismatch')
+        reads.append(disk_reads()-base)
+    size = probe.stat().st_size
+    probe.unlink()
+    report['cacheProbe'] = dict(size=size, diskBytes=reads)
+    isolation.require(reads[0] >= size*.9 and reads[1] < size*.1, 'Cannot confirm cold/warm contrast')
+    print('Cache probe', report['cacheProbe'], flush=True)
+    operations = (True,) if browse_only else (True, False)
+    for rep in range(6):
+        # Balance order separately for each state, direction and executable.
+        for i in (rep % 2, 1-rep % 2):
+            source, other = files[i], files[1-i]
+            for warm in (bool((rep+i) % 2), not bool((rep+i) % 2)):
+                state = 'warm' if warm else 'cold'
+                for index in ((rep+i+warm) % 2, 1-(rep+i+warm) % 2):
+                    for browse in operations:
+                        lab = Path(tempfile.mkdtemp(dir=work, prefix='cache-'))
+                        paths = []
+                        for src in ((source, other) if browse else (source,)):
+                            paths.append(lab/src.name)
+                            fresh_archive(src, paths[-1], warm, inputs[src.name])
+                        if browse:
+                            cache_browse(paths, index, rep, state)
+                        else:
+                            extract(state+'-extract-'+source.name, lab, expected, index, rep, measure_disk=True)
+                        isolation.verify()
+                        isolation.require(manifest(lab) == {p.name:inputs[p.name] for p in paths},
+                                          'Source archive changed')
+                        remove_generated(lab)
+
+
 def run_browser():
     folder = create_images()
     for path in sorted(folder.iterdir()):
@@ -592,6 +886,16 @@ if __name__ == '__main__':
     for case in [arg for arg in sys.argv[1:] if arg != '--navigation'] or ['warm','batch','large','aeszip','aesmulti','aes7z','merge','small','browse','expanded']:
         if case == 'browse':
             run_browser()
+        elif case.startswith('navigation='):
+            count = int(case.split('=', 1)[1])
+            if count < 1:
+                raise ValueError('Expected a positive number of archive switches')
+            folder = create_images()
+            navigation(folder, 0, count)
+            isolation.verify()
+            if manifest(folder) != report['samples']['pictures']['input']:
+                raise AssertionError('Navigation input changed')
+            verify_images(folder, report['samples']['pictures']['output'])
         elif case == 'expanded':
             if (work/'batch').exists():
                 remove_generated(work/'batch')

@@ -16,6 +16,8 @@ public:
   ~Board();
   bool Init(const UStringVector &paths, bool remove);
   bool Included(unsigned i, UInt64 *size = NULL);
+  bool PasswordFor(unsigned index, UString &password, UInt32 &cp);
+  void ForgetPassword(unsigned index);
   void Merge(unsigned index);
   void Start(unsigned i, UInt64 offset, UInt64 bytes);
   void Record(unsigned i, const Task &task, const UString &reason);

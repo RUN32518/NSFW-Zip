@@ -4,6 +4,8 @@
 #include <string>
 #include <thread>
 #include "../../../Common/ComTry.h"
+#include "../Common/ImageType.h"
+#include "../Common/Thumbnail.h"
 #include "InspectOpen.h"
 #include "InspectRes.h"
 #include "PlanConflict.h"
@@ -12,7 +14,49 @@
 namespace NPlan {
 namespace {
 enum Outcome { Unavailable, SameBytes, Different, Cancelled, Changed };
-const UINT askPassword=WM_APP+17, finished=WM_APP+18;
+const UINT askPassword=WM_APP+17, finished=WM_APP+18, previewReady=WM_APP+19;
+using NThumbnail::Bytes;
+using NThumbnail::kMaxBytes;
+
+struct Picture {
+  Bytes pixels;
+  const wchar_t *status=NULL;
+  const wchar_t *Label() const { return status?status:Text(L"正在加载...",L"Loading..."); }
+  void Decode(Bytes &data,int side) {
+    status=Text(L"图片损坏或格式不受支持",L"Invalid or unsupported image");
+    CMyComPtr<IWICImagingFactory> factory;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory,NULL,CLSCTX_INPROC_SERVER,
+          IID_IWICImagingFactory,(void **)&factory)) ||
+        !NThumbnail::Decode(factory,data,side,pixels)) return;
+    // WIC supplies premultiplied BGRA. Composite transparency on white.
+    for (size_t i=0;i<pixels.size();i+=4) {
+      const unsigned white=255-pixels[i+3];
+      for (unsigned k=0;k<3;k++) pixels[i+k]=(Byte)(pixels[i+k]+white);
+    }
+    status=Text(L"缩略图",L"Thumbnail");
+  }
+  void Draw(const DRAWITEMSTRUCT &item,int side) const {
+    RECT r=item.rcItem;
+    HDC dc=item.hDC;
+    FillRect(dc,&r,(HBRUSH)GetStockObject(WHITE_BRUSH));
+    FrameRect(dc,&r,GetSysColorBrush(COLOR_3DSHADOW));
+    if (pixels.empty()) {
+      SetTextColor(dc,RGB(65,65,65));
+      SetBkMode(dc,TRANSPARENT);
+      DrawTextW(dc,Label(),-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_NOPREFIX);
+      return;
+    }
+    BITMAPINFO bi={};
+    bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth=side;
+    bi.bmiHeader.biHeight=-side;
+    bi.bmiHeader.biPlanes=1;
+    bi.bmiHeader.biBitCount=32;
+    SetDIBitsToDevice(dc,(r.right-side)/2,(r.bottom-side)/2,side,side,
+        0,0,0,side,pixels.data(),&bi,DIB_RGB_COLORS);
+  }
+};
+
 struct File {
   HANDLE handle;
   explicit File(const wchar_t *path):handle(CreateFileW(path,GENERIC_READ,
@@ -38,13 +82,24 @@ struct Job: Inspection {
   UInt64 expected;
   FILETIME modified;
   std::atomic<bool> stop{false};
+  int side=0;
+  Picture pictures[2]; // Owned by the window thread.
+  bool closing=false, passwordCancelled=false;
+  Picture pending;
+  void Publish(unsigned index,Picture &picture) {
+    // Synchronous handoff. Do not retain pointers to worker buffers in the UI.
+    pending=std::move(picture);
+    if (!stop) SendMessageW(h,previewReady,index,0);
+  }
+  void LoadDisk();
+  bool ReadMember(ISequentialOutStream *sink);
   std::thread thread;
   Job(const CompareSource &s,const wchar_t *path,const FILETIME &t,UInt64 n,
       const FILETIME &mt,const UInt64 *bytes):src(s),target(path),previous(t),diskSize(n),
       known(bytes!=NULL),expected(bytes?*bytes:0),modified(mt) {}
   HRESULT Open_CheckBreak() override { return stop ? E_ABORT : S_OK; }
   HRESULT Open_CryptoGetTextPassword(BSTR *out) override {
-    if (stop) return E_ABORT;
+    if (stop || passwordCancelled) return E_ABORT;
     if (password.IsEmpty()) SendMessageW(h,askPassword,0,0);
     return Inspection::Open_CryptoGetTextPassword(out);
   }
@@ -56,19 +111,32 @@ class Stream Z7_final: public ISequentialOutStream, public CMyUnknownImp {
 public:
   Job *job;
   HANDLE file;
-  bool equal=true;
+  bool equal=true, capture=false, tooLarge=false;
+  Bytes data;
   UInt64 total=0;
   Byte buffer[65536];
 };
-Z7_COM7F_IMF(Stream::Write(const void *data,UInt32 size,UInt32 *written)) {
+Z7_COM7F_IMF(Stream::Write(const void *src,UInt32 size,UInt32 *written)) {
   if (written) *written=0;
-  const Byte *p=(const Byte *)data;
+  const Byte *p=(const Byte *)src;
   UInt32 left=size;
   while (left) {
     if (job->stop) return E_ABORT;
     DWORD n=left>sizeof(buffer)?(DWORD)sizeof(buffer):left, got=0;
-    if (!ReadFile(file,buffer,n,&got,NULL)) return E_FAIL;
-    if (got!=n || memcmp(buffer,p,n)) equal=false;
+    if (file!=INVALID_HANDLE_VALUE) {
+      if (!ReadFile(file,buffer,n,&got,NULL)) {
+        if (!capture) return E_FAIL;
+        file=INVALID_HANDLE_VALUE;
+      } else if (got!=n || memcmp(buffer,p,n)) equal=false;
+    }
+    if (capture) {
+      if (n>kMaxBytes-data.size()) { tooLarge=true; capture=false; }
+      else {
+        try { data.insert(data.end(),p,p+n); }
+        catch (...) { capture=false; }
+      }
+      if (!capture && file==INVALID_HANDLE_VALUE) return E_ABORT;
+    }
     left-=n;
     p+=n;
     total+=n;
@@ -105,52 +173,109 @@ Z7_COM7F_IMF(Reader::SetOperationResult(Int32 result)) {
   if (selected) valid=true;
   return job->Open_CheckBreak();
 }
-Outcome Job::Run() {
-  File disk(target.c_str());
-  BY_HANDLE_FILE_INFORMATION start={},end={};
-  if (!disk.Info(start)) return Unavailable;
-  if (Size(start)!=diskSize || CompareFileTime(&start.ftLastWriteTime,&previous)) return Changed;
-  if (known && expected!=diskSize) return Different;
-  Stream *stream=new Stream;
-  CMyComPtr<ISequentialOutStream> sink=stream;
-  stream->file=disk.handle;
-  stream->job=this;
+static const wchar_t *TooLarge() {
+  return Text(L"图片超过 32 MiB",L"Image exceeds 32 MiB");
+}
+
+void Job::LoadDisk() {
+  Picture picture;
+  picture.status=Text(L"无法读取磁盘图片",L"Cannot read existing image");
+  try {
+    File input(target.c_str());
+    BY_HANDLE_FILE_INFORMATION info={};
+    if (input.Info(info) && Size(info)==diskSize && !CompareFileTime(&info.ftLastWriteTime,&previous)) {
+      if (diskSize>kMaxBytes) picture.status=TooLarge();
+      else {
+        Bytes data((size_t)diskSize);
+        size_t pos=0;
+        while (pos<data.size() && !stop) {
+          DWORD got=0;
+          if (!ReadFile(input.handle,data.data()+pos,(DWORD)(std::min)(data.size()-pos,
+              (size_t)65536),&got,NULL) || !got) break;
+          pos+=got;
+        }
+        if (!stop && pos==data.size()) picture.Decode(data,side);
+      }
+    }
+  } catch (...) {}
+  Publish(0,picture);
+}
+
+bool Job::ReadMember(ISequentialOutStream *sink) {
   if (!src.staged.IsEmpty()) {
     // AppleDouble detection may have already verified this member.
     File input(src.staged);
     BY_HANDLE_FILE_INFORMATION info={};
-    if (!input.Info(info)) return Unavailable;
+    if (!input.Info(info)) return false;
     Byte chunk[65536];
     for (;;) {
       DWORD got=0;
-      if (stop || !ReadFile(input.handle,chunk,sizeof(chunk),&got,NULL)) return Unavailable;
+      if (stop || !ReadFile(input.handle,chunk,sizeof(chunk),&got,NULL)) return false;
       if (!got) break;
-      if (sink->Write(chunk,got,NULL)!=S_OK) return Unavailable;
+      if (sink->Write(chunk,got,NULL)!=S_OK) return false;
     }
   } else {
     // An ordinary overwrite may be inside an active decoder callback. Reopening
     // avoids reentrancy and leaves the extraction stream and its CRC state intact.
     CArchiveLink link;
-    if (Open(link,src.codecs,src.archive)!=S_OK || link.Arcs.IsEmpty()) return Unavailable;
+    if (Open(link,src.codecs,src.archive)!=S_OK || link.Arcs.IsEmpty()) return false;
     const CArc &arc=link.Arcs.Back();
     UString path;
-    if (arc.GetItem_Path(src.index,path)!=S_OK) return Unavailable;
+    if (arc.GetItem_Path(src.index,path)!=S_OK) return false;
     path.Replace(L'/',L'\\');
     UString member=src.member;
     member.Replace(L'/',L'\\');
-    if (path!=member) return Unavailable;
+    if (path!=member) return false;
     Reader *cb=new Reader;
     CMyComPtr<IArchiveExtractCallback> callback=cb;
     cb->job=this;
     cb->sink=sink;
-    if (arc.Archive->Extract(&src.index,1,0,callback)!=S_OK || !cb->valid) return Unavailable;
+    if (arc.Archive->Extract(&src.index,1,0,callback)!=S_OK || !cb->valid) return false;
   }
-  if (known && stream->total!=expected) return Unavailable;
+  return true;
+}
+
+Outcome Job::Run() {
+  File disk(target.c_str());
+  BY_HANDLE_FILE_INFORMATION start={},end={};
+  const bool readable=disk.Info(start);
+  const bool changed=readable && (Size(start)!=diskSize || CompareFileTime(&start.ftLastWriteTime,&previous));
+  const bool mismatch=known && expected!=diskSize;
+  const bool compare=readable && !changed && !mismatch;
+  const bool capture=side && (!known || expected<=kMaxBytes);
+  if (side) LoadDisk();
+  if (stop) return Cancelled;
+
+  // Collect incoming image data from the same verified stream used for comparison.
+  // A failed preview must not override a known size difference or byte result.
+  bool valid=false, same=false, diskError=false;
+  Picture picture;
+  picture.status=capture ? Text(L"无法读取包内图片",L"Cannot read incoming image") : TooLarge();
+  if (compare || capture) {
+    Stream *stream=new Stream;
+    CMyComPtr<ISequentialOutStream> sink=stream;
+    stream->file=compare?disk.handle:INVALID_HANDLE_VALUE;
+    stream->job=this;
+    stream->capture=capture;
+    valid=ReadMember(sink) && (!known || stream->total==expected);
+    diskError=compare && stream->file==INVALID_HANDLE_VALUE;
+    same=stream->equal && stream->total==diskSize;
+    if (passwordCancelled) picture.status=Text(L"已取消输入密码",L"Password cancelled");
+    else if (stream->tooLarge) picture.status=TooLarge();
+    else if (valid && stream->capture && !stop) {
+      try { picture.Decode(stream->data,side); } catch (...) {}
+    }
+  }
+  if (side) Publish(1,picture);
+  if (!readable) return Unavailable;
   File again(target.c_str());
-  if (!again.Info(end) || start.dwVolumeSerialNumber!=end.dwVolumeSerialNumber ||
+  if (changed || !again.Info(end) || start.dwVolumeSerialNumber!=end.dwVolumeSerialNumber ||
       start.nFileIndexHigh!=end.nFileIndexHigh || start.nFileIndexLow!=end.nFileIndexLow ||
       Size(end)!=diskSize || CompareFileTime(&end.ftLastWriteTime,&previous)) return Changed;
-  return stream->equal && stream->total==diskSize ? SameBytes : Different;
+  if (mismatch) return Different;
+  if (passwordCancelled) return Cancelled;
+  if (!valid || diskError) return Unavailable;
+  return same ? SameBytes : Different;
 }
 static wstring Description(const wchar_t *name,const FILETIME &ft,const UInt64 *size) {
   const wchar_t *slash=wcsrchr(name,L'\\');
@@ -180,12 +305,21 @@ static INT_PTR CALLBACK CompareProc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
     SetDlgItemTextW(h,IDC_COMPARE_NEW,Description(j->src.member,j->modified,j->known?&j->expected:NULL).c_str());
     SetDlgItemTextW(h,IDC_COMPARE_RESULT,Text(L"正在比较...",L"Comparing..."));
     SetDlgItemTextW(h,IDCANCEL,Text(L"取消",L"Cancel"));
+    if (HWND left=GetDlgItem(h,IDC_COMPARE_DISK_IMAGE)) {
+      RECT r;
+      GetClientRect(left,&r);
+      j->side=(int)(std::max)(1L,(std::min)(r.right,r.bottom)-6);
+      for (int id : {IDC_COMPARE_DISK_IMAGE,IDC_COMPARE_MEMBER_IMAGE})
+        SetDlgItemTextW(h,id,j->pictures[0].Label());
+    }
     // Encrypted streams may request a password on the very first callback.
     ShowWindow(h,SW_SHOWNOACTIVATE);
     try {
       j->thread=std::thread([j] {
         Outcome result=Unavailable;
+        const HRESULT hr=j->side ? CoInitializeEx(NULL,COINIT_MULTITHREADED) : E_FAIL;
         try { result=j->Run(); } catch (...) {}
+        if (SUCCEEDED(hr)) CoUninitialize();
         PostMessageW(j->h,finished,result,0);
       });
     } catch (...) { PostMessageW(h,finished,Unavailable,0); }
@@ -193,10 +327,22 @@ static INT_PTR CALLBACK CompareProc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
     return FALSE;
   }
   if (!j) return FALSE;
+  if (msg==WM_DRAWITEM && (wp==IDC_COMPARE_DISK_IMAGE || wp==IDC_COMPARE_MEMBER_IMAGE)) {
+    j->pictures[wp==IDC_COMPARE_MEMBER_IMAGE].Draw(*(DRAWITEMSTRUCT *)lp,j->side);
+    return TRUE;
+  }
+  if (msg==previewReady && wp<2) {
+    Picture &picture=j->pictures[wp];
+    picture=std::move(j->pending);
+    HWND control=GetDlgItem(h,wp?IDC_COMPARE_MEMBER_IMAGE:IDC_COMPARE_DISK_IMAGE);
+    SetWindowTextW(control,picture.status);
+    InvalidateRect(control,NULL,FALSE);
+    return TRUE;
+  }
   if (msg==askPassword) {
     if (j->stop) return TRUE;
     CPasswordDialog dialog;
-    if (dialog.Create(h)!=IDOK) j->stop=true;
+    if (dialog.Create(h)!=IDOK) j->passwordCancelled=true;
     else j->password=dialog.Password;
     dialog.Password.Wipe_and_Empty();
     return TRUE;
@@ -204,6 +350,18 @@ static INT_PTR CALLBACK CompareProc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
   if (msg==finished) {
     if (j->thread.joinable()) j->thread.join();
     const int status=j->stop?(int)Cancelled:(int)wp;
+    if (j->closing) { EndDialog(h,IDCANCEL); return TRUE; }
+    if (j->side) for (unsigned i=0;i<2;i++) {
+      Picture &picture=j->pictures[i];
+      if (status==Changed && !i) {
+        picture.pixels.clear();
+        picture.status=Text(L"磁盘文件已变化",L"Existing file changed");
+      } else if (picture.pixels.empty() && (j->stop || !picture.status))
+        picture.status=j->stop?Text(L"已取消",L"Cancelled"):Text(L"无法加载图片",L"Cannot load image");
+      HWND control=GetDlgItem(h,i?IDC_COMPARE_MEMBER_IMAGE:IDC_COMPARE_DISK_IMAGE);
+      SetWindowTextW(control,picture.status);
+      InvalidateRect(control,NULL,FALSE);
+    }
     SetDlgItemTextW(h,IDC_COMPARE_RESULT,
         status==SameBytes?Text(L"文件内容相同",L"Identical contents"):
         status==Different?Text(L"文件内容不同",L"Different contents"):
@@ -217,6 +375,7 @@ static INT_PTR CALLBACK CompareProc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
   if (msg==WM_CLOSE || (msg==WM_COMMAND && (LOWORD(wp)==IDCANCEL || LOWORD(wp)==IDOK))) {
     if (!j->thread.joinable()) EndDialog(h,IDCANCEL);
     else {
+      if (msg==WM_CLOSE) j->closing=true;
       j->stop=true;
       EnableWindow(GetDlgItem(h,IDCANCEL),FALSE);
       SetDlgItemTextW(h,IDC_COMPARE_RESULT,Text(L"正在取消...",L"Cancelling..."));
@@ -235,7 +394,8 @@ void CompareSource::Show(HWND owner,const wchar_t *target,const FILETIME &modifi
   if (password) job.password=*password;
   const bool batch=NDesk::batch, skip=NDesk::allowSkip, reuse=NDesk::reuse;
   NDesk::batch=NDesk::allowSkip=false;
-  DialogBoxParamW(GetModuleHandleW(NULL),MAKEINTRESOURCEW(IDD_CONTENT_COMPARE),owner,CompareProc,(LPARAM)&job);
+  const int dialog=IsPreviewImage(target) || IsPreviewImage(member) ? IDD_IMAGE_COMPARE : IDD_CONTENT_COMPARE;
+  DialogBoxParamW(GetModuleHandleW(NULL),MAKEINTRESOURCEW(dialog),owner,CompareProc,(LPARAM)&job);
   if (job.thread.joinable()) { job.stop=true; job.thread.join(); }
   NDesk::batch=batch; NDesk::allowSkip=skip; NDesk::reuse=reuse;
 }

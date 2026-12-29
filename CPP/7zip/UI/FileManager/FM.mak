@@ -45,6 +45,7 @@ FM_OBJS = \
   $O\PanelCrc.obj \
   $O\PanelDrag.obj \
   $O\PanelFolderChange.obj \
+  $O\ArchiveSearch.obj \
   $O\Adjacent.obj \
   $O\PanelItemOpen.obj \
   $O\PanelItems.obj \

@@ -128,10 +128,47 @@ def preview_conflict():
     finally:
         if p.poll() is None:p.kill();p.wait()
 
-def compare(case,existing,incoming,result,mode='--auto'):
+def bmp(color,width=80,height=64):
+    pixels=bytes(color)*(width*height)
+    return struct.pack('<2sIHHIIiiHHIIiiII',b'BM',54+len(pixels),0,0,54,40,
+                       width,height,1,24,0,len(pixels),0,0,0,0)+pixels
+
+def check_images(dlg,expected):
+    from ctypes import wintypes as wt
+    gdi=c.windll.gdi32
+    last=None
+    for ident,value in zip((6628,6629),expected):
+        w=get(dlg,ident)
+        assert w and user.IsWindowVisible(w)
+        r=wt.RECT()
+        user.GetWindowRect(w,c.byref(r))
+        if last:
+            assert last.right<r.left and last.top==r.top and last.bottom==r.bottom
+        last=r
+        if isinstance(value,str):
+            assert value in label(w),(ident,label(w))
+            continue
+        rect=wt.RECT()
+        user.GetClientRect(w,c.byref(rect))
+        dc=user.GetDC(w)
+        mem=gdi.CreateCompatibleDC(dc)
+        image=gdi.CreateCompatibleBitmap(dc,rect.right,rect.bottom)
+        old=gdi.SelectObject(mem,image)
+        try:
+            assert user.PrintWindow(w,mem,3)
+            pixel=gdi.GetPixel(mem,rect.right//2,rect.bottom//2)
+            assert pixel==int.from_bytes(bytes(value),'big'),(ident,hex(pixel),label(w))
+        finally:
+            gdi.SelectObject(mem,old)
+            gdi.DeleteObject(image)
+            gdi.DeleteDC(mem)
+            user.ReleaseDC(w,dc)
+
+def compare(case,existing,incoming,result,mode='--auto',images=None):
     d=fixture(case)
     z=d/'sample.zip'
     disk=d/('._test.bin' if case=='probe' else 'test.bin')
+    if images:disk=d/'sample.BMP'
     if case.startswith('encrypted'):
         with pyzipper.AESZipFile(z,'w',encryption=pyzipper.WZ_AES) as out:
             out.setpassword(password.encode())
@@ -150,30 +187,39 @@ def compare(case,existing,incoming,result,mode='--auto'):
     handle=None
     try:
         conflict=wait_for(p.pid,lambda h:get(h,6620) and user.IsWindowVisible(get(h,6620)))
-        if case=='locked':
+        if case in ('locked','image-locked'):
             handle=c.windll.kernel32.CreateFileW(str(disk),0x80000000,0,None,3,0,None)
             assert handle!=-1
         click(conflict,6620)
         dlg=wait_for(p.pid,lambda h:get(h,6624))
         if case.startswith('encrypted'):
             pw=wait_for(p.pid,lambda h:get(h,6305))
-            if case=='encrypted-cancel':click(pw,2)
+            if case.startswith('encrypted-cancel'):click(pw,2)
             else:
                 if case=='encrypted-change':disk.write_bytes(b'changed')
                 choose(pw,6307,65001)
-                put(get(pw,120),password if case!='encrypted-wrong' else other)
+                put(get(pw,120),password if not case.startswith('encrypted-wrong') else other)
                 click(pw)
-        if case=='cancel':click(dlg,2)
-        wait_for(p.pid,lambda h:h==dlg and '关闭' in label(get(h,2)))
-        assert result in label(get(dlg,6624)),(case,label(get(dlg,6624)))
-        assert disk.name in label(get(dlg,6622)) and disk.name in label(get(dlg,6623))
+        if case=='image-close':
+            assert '正在比较' in label(get(dlg,6624))
+            user.PostMessageW(dlg,16,0,0)
+        else:
+            if case=='cancel':click(dlg,2)
+            wait_for(p.pid,lambda h:h==dlg and '关闭' in label(get(h,2)))
+            assert result in label(get(dlg,6624)),(case,label(get(dlg,6624)))
+            assert disk.name in label(get(dlg,6622)) and disk.name in label(get(dlg,6623))
+            if images:check_images(dlg,images)
+            else:assert not get(dlg,6628) and not get(dlg,6629)
+            click(dlg,2)
         if handle is not None:c.windll.kernel32.CloseHandle(handle);handle=None
-        click(dlg,2)
         wait_for(p.pid,lambda h:h==conflict and user.IsWindowEnabled(h))
         assert z.exists() and digest(z.read_bytes())==old
         assert disk.read_bytes()==(b'changed' if case=='encrypted-change' else existing)
         if case!='probe':assert not any(d.glob('.nsfw-*'))
-        if case=='keep-both':
+        if case=='image-overwrite':
+            click(conflict,6244)
+            assert p.wait(4)==0 and not z.exists() and disk.read_bytes()==incoming
+        elif case=='keep-both':
             click(conflict,6246)
             assert p.wait(4)==0 and not z.exists() and (d/'test (1).bin').read_bytes()==incoming
         elif case=='skip':
@@ -205,6 +251,24 @@ def compare(case,existing,incoming,result,mode='--auto'):
         if handle is not None:c.windll.kernel32.CloseHandle(handle)
         if p.poll() is None:p.kill();p.wait()
 
+def image_comparisons():
+    red,blue=(15,25,220),(210,30,10)
+    a,b=bmp(red),bmp(blue)
+    compare('image-equal',a,a,'相同',images=(red,red))
+    compare('image-overwrite',a,b,'不同',images=(red,blue))
+    compare('image-normal',a,bmp(blue,120),'不同','--here',(red,blue))
+    compare('image-invalid',a,bytes(len(a)),'不同',images=(red,'损坏'))
+    compare('image-invalid-left',b'bad',b,'不同',images=('损坏',blue))
+    compare('image-locked',a,b,'无法比较',images=('无法读取',blue))
+    compare('encrypted-image',a,b,'不同',images=(red,blue))
+    compare('encrypted-cancel-image',a,b,'已取消',images=(red,'取消'))
+    compare('encrypted-cancel-size',a,bmp(blue,120),'不同',images=(red,'取消'))
+    compare('encrypted-wrong-image',a,b,'无法比较',images=(red,'无法读取'))
+    large=bmp(red,4096,4096)
+    compare('image-limit',large,large,'相同',images=('32 MiB','32 MiB'))
+    loading=bmp(red,4096,2560)
+    compare('image-close',loading,loading,'关闭',images=(red,red))
+
 def comparisons():
     compare('same',b'ab',b'ab','相同')
     compare('same-size',b'ab',b'ac','不同')
@@ -230,4 +294,5 @@ if __name__=='__main__':
         pending()
         preview_conflict()
         comparisons()
+        image_comparisons()
     finally:reset()

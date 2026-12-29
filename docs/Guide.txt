@@ -1,4 +1,4 @@
-NSFW-Zip 1.3.0  |  Windows x64
+NSFW-Zip 1.4.0  |  Windows x64
 简体中文 · English below
 
 第一次使用
@@ -74,6 +74,9 @@ NSFW-Zip 1.3.0  |  Windows x64
   遇到重名或报错时，切回 NSFW-Zip 可同时看到提示框和进度窗口。
   切换到其他应用时，提示框不会一直挡在前面。
   文件重名时，点击「比较文件内容」可并列查看路径、大小和修改时间。
+  图片左侧为磁盘文件，右侧为包内文件。缩略图只在内存中
+  生成。单张超过 32 MiB、损坏或无法解码时，该侧显示状态。取消输入
+  密码后仍可查看磁盘图片。请以文件比较结果为准。
   大小相同会逐字节比较。可取消比较，关闭后自行决定是否覆盖。
   无法读取、密码有误或目标变化时，请检查文件后重试。
   比较加密文件可能需要单独输入密码。固实包可能需要读取前面的数据。
@@ -84,6 +87,15 @@ NSFW-Zip 1.3.0  |  Windows x64
   勾选「全部应用」可将当前密码用于本批剩余压缩包。不会自动遍历密码库。
   文件名乱码时在「编码」页启用预览，或手动指定文件名编码。
   旧 ZIP 的密码编码单独选择。更改文件名编码不会修正密码编码。
+
+包内搜索
+  在压缩包的文件列表按 Ctrl+F，或选「查看 → 搜索压缩包…」。
+  如果 Ctrl+F 已用于相邻包切换，原快捷键仍然有效。
+  输入文件名关键字，或用分号分隔多个通配符，例如 *.jpg;*.png。
+  默认包含子文件夹。可选「仅显示图片」或「仅显示文件夹」。
+  按 Enter 回到列表，双击打开结果。选中后点「解压」只提取所选项，
+  选中文件夹会提取其中全部内容。「定位原目录」会转到结果所在目录。
+  按 Esc 或点「关闭」返回搜索前的浏览位置。
 
 文件名对照、相邻压缩包和设置迁移
   在 ZIP 内点击「编码 → 对照预览及其他编码…」。表格按行对照
@@ -120,6 +132,10 @@ NSFW-Zip 1.3.0  |  Windows x64
   用 Ctrl 多选、Shift 连选。右键可复制源文件路径、实际目标路径或
   错误信息。单选时还可打开源目录或解压后的文件夹。单个散文件
   复制的是文件路径，打开的是所在目录。删除失败计入完成并单列数量。
+  可选中等待、失败或跳过的任务，右键选择「为选中任务
+  指定密码…」。可以分组设置，留空确定可清除，取消则保持原值。
+  指定密码优先于「全部应用」，仅用于本批选中项。密码错误时重新询问。
+  失败或跳过的任务仍需手动重试。
   本轮结束后，「重试选中的任务」只处理选中的失败和跳过项。
   「仅重试因密码跳过的任务」处理整批中仍因密码跳过的包，不限于选区。
   进度窗口分别显示本轮与当前包的进度。速度和剩余时间按最近约 5 秒
@@ -224,6 +240,21 @@ the comparison to return to the conflict decision. Check access, password
 and destination changes if comparison fails. Encrypted files may require
 a separate password prompt. Solid archives may require reading earlier data.
 
+Image conflicts show the existing image on the left
+and the incoming one on the right. Thumbnails stay in memory. Each side
+reports files over 32 MiB, read failures or unsupported images separately.
+Cancelling a password prompt keeps the existing image visible. Use the
+byte comparison result to check whether the files match.
+
+Archive search
+Press Ctrl+F in the archive list or choose View > Search archive.
+If Ctrl+F already switches archives, use the menu. Type part of a name
+or separate patterns with semicolons, for example *.jpg;*.png. Subfolders
+are included by default. Choose Images only or Folders only as needed.
+Press Enter to focus the list. Double-click to open a result. Extract
+copies the selection, including all contents of selected folders.
+Show in folder goes to the result. Esc or Close restores the original view.
+
 Filename comparison, navigation and settings transfer
 In a ZIP, open Encoding > Compare and other encodings. Compare the same
 legacy filenames in Auto, UTF-8, GBK, CP932 and Big5. Click a column
@@ -271,6 +302,12 @@ folder opens its parent. Removal failures count as done and are also tallied
 separately. After a round, Retry selected tasks includes only failed or
 skipped selections. Retry password skips only covers the entire batch,
 regardless of selection.
+Right-click waiting, failed or skipped tasks
+and choose Assign password to selected tasks. Repeat for each group.
+Confirm with a blank field to clear the assignment, or cancel to keep it.
+Assignments override Apply to all only for the selected tasks in this
+batch. A wrong password prompts again. Retry failed or skipped tasks
+manually.
 The window shows both round and current archive progress. Speed and time
 left use about five seconds of compressed input history. A dash means
 there is too little data. Pauses and password or conflict prompts stop

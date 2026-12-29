@@ -163,6 +163,7 @@ public:
   CMyComPtr<IInFolderArchive> _agent;
   CAgent *_agentSpec;
   CRecordVector<CProxyItem> _items;
+  bool _searchResults=false;
 
   UString _temp1, _temp2;
 };

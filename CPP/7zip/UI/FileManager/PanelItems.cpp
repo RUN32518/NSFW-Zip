@@ -464,7 +464,7 @@ extern DWORD g_Num_SetItemText;
 extern UInt32 g_NumMessages;
 */
 
-HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
+HRESULT CPanel::RefreshListCtrl(const CSelectedState &state, bool replacingArchive)
 {
   StopThumbnails();
   m_DropHighlighted_SelectionIndex = -1;
@@ -543,6 +543,7 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
   // DWORD tickCount1 = GetTickCount();
   IFolderFolder *folder = _folder;
   RINOK(_folder->LoadItems())
+  if (_search.query) FilterSearch();
   // DWORD tickCount2 = GetTickCount();
   // OutputDebugString(TEXT("Start Dir\n"));
   RINOK(InitColumns())
@@ -576,9 +577,10 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
     RINOK(hres)
   }
 
-  const bool showDots = _showDots && !IsRootFolder();
+  const bool showDots = !_search.query && _showDots && !IsRootFolder();
 
-  _listView.SetItemCount(numItems + (showDots ? 1 : 0));
+  const unsigned rowCount = numItems + (showDots ? 1 : 0);
+  _listView.SetItemCount(rowCount);
 
   _selectedStatusVector.ClearAndReserve(numItems);
   int cursorIndex = -1;
@@ -616,6 +618,11 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
 
   _thereAre_ListView_Items = true;
 
+  // Attach to the empty control while redraw is suppressed. Insert each
+  // original icon and its thumbnail callback in one pass, before sorting.
+  if (replacingArchive && _listViewMode == 0)
+    StartThumbnails((int)rowCount);
+
   // OutputDebugStringA("\n\n");
 
   Print_OnNotify("===== Before Load");
@@ -642,6 +649,8 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
         // g_Ext_to_Icon_Map.GetIconIndex(attrib, itemName);
     if (item.iImage < 0)
         item.iImage = 0;
+    if (_thumbs)
+      SetThumbnailCallback(item);
     if (_listView.InsertItem(&item) == -1)
       return E_FAIL;
     listViewItemCount++;
@@ -870,6 +879,8 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state)
     // item.iImage = -1; // for debug
     if (item.iImage < 0)
         item.iImage = 0; // default image
+    if (_thumbs)
+      SetThumbnailCallback(item);
     if (_listView.InsertItem(&item) == -1)
       return E_FAIL;
     listViewItemCount++;

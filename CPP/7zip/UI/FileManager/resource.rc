@@ -126,6 +126,7 @@ BEGIN
     MENUITEM "Open Root Folder\t\\",        IDM_OPEN_ROOT_FOLDER
     MENUITEM "Up One Level\tBackspace",     IDM_OPEN_PARENT_FOLDER
     MENUITEM "Folders History...\tAlt+F12", IDM_FOLDERS_HISTORY
+    MENUITEM "Search archive",    IDM_SEARCH_ARCHIVE
     MENUITEM "Previous archive",  IDM_PREV_ARCHIVE
     MENUITEM "Next archive",      IDM_NEXT_ARCHIVE
     MY_MENUITEM_SEPARATOR

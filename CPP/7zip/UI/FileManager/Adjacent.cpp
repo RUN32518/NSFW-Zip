@@ -145,7 +145,7 @@ void CPanel::SwitchArchive(int direction) {
   HRESULT hr=OpenAsArc(NULL,next,fs2us(next.FilePath),UString(),result,true);
   NextEncoding=(UInt32)-1;
   if (hr==S_OK) {
-    RefreshListCtrl();
+    RefreshListCtrl(CSelectedState(), true);
     RefreshTitleAlways();
     return;
   }
