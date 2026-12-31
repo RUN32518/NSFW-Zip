@@ -77,7 +77,7 @@ function Invoke-RegistryProbe([string]$VarsFile, [string]$Flavor) {
         foreach ($obj in 'RegistryAssociations','MyString','MyVector','IntToString','StringConvert','StringToInt','Registry','StdAfx') {
             Copy-Item -LiteralPath "$snapshot\CPP\7zip\UI\FileManager\x64\$obj.obj" -Destination $lab
         }
-        $cl='call "'+$VarsFile+'" && cl /nologo /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /MT /EHsc /Gy /I"'+$repo+'" '
+        $cl='call "'+$VarsFile+'" && cl /nologo /utf-8 /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /MT /EHsc /Gy /I"'+$repo+'" '
         & $env:ComSpec /d /c ($cl + '"'+$repo+'\tests\desktop-registry.cpp" CPP\7zip\UI\FileManager\RegistryUtils.cpp CPP\7zip\UI\Explorer\RegistryContextMenu.cpp RegistryAssociations.obj MyString.obj MyVector.obj IntToString.obj StringConvert.obj StringToInt.obj Registry.obj StdAfx.obj /link /OPT:REF oleaut32.lib advapi32.lib user32.lib')
         if ($LASTEXITCODE) {throw 'Private registry probe build failed'}
         & "$lab\desktop-registry.exe" "$explorer\x64\NSFW-ZipShell.dll"

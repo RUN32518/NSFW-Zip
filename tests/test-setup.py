@@ -153,9 +153,13 @@ def suite():
         passwords.parent.mkdir(exist_ok=True)
         passwords.write_bytes(b"synthetic test marker")
         previous=lab/'previous-setup.exe'
-        cross_version=i==0 and previous.is_file()
-        initial=lab/('previous' if cross_version else 'desktop')
-        run_wizard(chinese,i!=1,installer=previous if cross_version else setup)
+        from_release=i==0 and previous.is_file()
+        initial=lab/('previous' if from_release else 'desktop')
+        if from_release:
+            # Verify a real payload replacement independently of the version labels.
+            for name in ('NSFW-Zip.exe','NSFW-ZipG.exe'):
+                assert isolation.digest(initial/name)!=isolation.digest(lab/'desktop'/name), name
+        run_wizard(chinese,i!=1,installer=previous if from_release else setup)
         isolation.verify()
         isolation.require(isolation.digest(folder/'NSFW-Zip.exe') == isolation.digest(initial/'NSFW-Zip.exe'),
                           'Unexpected detection executable')
@@ -179,8 +183,9 @@ def suite():
             arp=r"Microsoft\Windows\CurrentVersion\Uninstall\NSFW-Zip"
             version=setup.name.split('-v',1)[1].split('-x64')[0]
             old_version=read(arp,"DisplayVersion")
-            assert old_version==("1.2.0" if cross_version else version)
-            if not cross_version:
+            expected={"1.3.0":"1.2.0","1.4.1":"1.4.0"}[version] if from_release else version
+            assert old_version==expected
+            if not from_release:
                 old_version="0.6.0"
                 write(arp,old_version,"DisplayVersion")
             with winreg.CreateKey(userkey,db+"\\"+prefs) as key:
@@ -204,7 +209,7 @@ def suite():
                 assert read(arp,"DisplayVersion")==old_version
                 # Keep a real image mapped like Explorer. Distinguish the old
                 # bytes with a harmless PE overlay, without requiring an old release.
-                previous=shell.read_bytes()+(b"" if cross_version else b"old test version")
+                previous=shell.read_bytes()+(b"" if from_release else b"old test version")
                 shell.write_bytes(previous)
                 unrelated=folder/'NSFW-ZipShell.dll.old.0'
                 unrelated.write_bytes(b'unrelated')
@@ -229,7 +234,7 @@ def suite():
             assert read(arp,"DisplayVersion")==version
             assert matches(lab/'desktop')
             assert read(prefs,"ThumbnailSize")==128 and read(prefs,"PermanentDelete")==0
-            if cross_version: print("PASS 1.2.0 payload upgrade to",version,flush=True)
+            if from_release: print("PASS",old_version,"release payload upgrade to build",version,flush=True)
             assert read(arp,"InstallLocation")==str(folder)
             assert read(arp,"UninstallString")=='"'+str(folder/'Uninstall.exe')+'"'
             assert (read(server)==str(folder/'NSFW-ZipShell.dll'))==(i!=1)

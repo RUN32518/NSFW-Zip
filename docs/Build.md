@@ -67,15 +67,23 @@ python -X utf8 tests/benchmark-release.py
 
 运行 `.\scripts\test-plugins.ps1` 时优先验证 build 目录内的 7z2606-src.7z，缺少时使用相同版本的固定 Git 提交。两个版本都验证命令行，图形界面只运行专用便携副本。测试插件只出现在临时目录。
 
-### 1.2.0 升级到 1.3.0
+### 从 1.4.0 升级到 1.4.1
 
-普通版和便携版均已重新构建后，可用本地保留的 1.2.0 正式安装包验证跨版本升级。将示例路径换成实际文件位置。
+先按上文准备 7-Zip 26.06 基线并重新构建普通版和便携版。在已配置发行目录的仓库中，从 1.4.0 正式包验证当前维护版升级。
 
 ```powershell
-.\scripts\test-release.ps1 -PreviousSetup 'D:\Releases\NSFW-Zip-v1.2.0-x64.exe'
+$releaseRoot = git config --local --get nsfwzip.releaseRoot
+$previous = Join-Path $releaseRoot 'NSFW-Zip-v1.4.0\NSFW-Zip-v1.4.0-x64.exe'
+.\scripts\test-release.ps1 -PreviousSetup $previous
 ```
 
 脚本先核对旧安装包的固定 SHA-256，只解开其中的程序文件。两个版本用相同的安装脚本生成隔离向导，使用临时安装目录、独立测试注册表路径和模拟重启标记。旧扩展保持加载，升级后检查文件内容、卸载信息、关联、选项和模拟密码库。未指定旧包时只测当前版本的安装、修复及卸载。安装向导的查看器检测在加载用户配置前退出，便携程序用独立配置测试。不要直接运行正式安装包做无人值守验收。
+
+测试会先确认 1.4.1 的文件管理器和解压程序均与 1.4.0 不同，再逐文件核对升级前后的安装目录及卸载信息中的版本号。后续变更目标版本时，同步更新 `scripts/build-release.ps1` 和 `tests/test-setup.py` 中的版本对应关系并复测。
+
+### 1.2.0 升级到 1.3.0
+
+历史复测使用 1.3.0 源码和构建，按上节步骤将旧包路径换成 `NSFW-Zip-v1.2.0\NSFW-Zip-v1.2.0-x64.exe`。不同目标版本的旧包不能混用。
 
 ## 预览测试
 
