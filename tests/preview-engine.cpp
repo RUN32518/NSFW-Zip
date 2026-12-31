@@ -1,10 +1,19 @@
 // Appended to ImagePreview.cpp in a disposable build only. Exercise the same
-// image preparation used by the viewer, without opening a GUI or touching a real archive.
+// image preparation used by the viewer with synthetic archives.
 #ifdef PREVIEW_VIEWER_STUB
+#include <windows.h>
 #include <wchar.h>
 int wmain(int argc,wchar_t **argv)
 {
-  // The only argument must be the original archive and selected member.
+  // Keep the test viewer alive long enough to observe the preview session.
+  // A quick exit is intentionally handled as a single-instance handoff.
+  const wchar_t *leaf=argc==2?wcsrchr(argv[1],L'\\'):NULL;
+  if (leaf && !wcscmp(leaf+1,L"0000000001 - 1.bmp")) {
+    Sleep(3000);
+    return 0;
+  }
+  if (leaf && !wcscmp(leaf+1,L"0000000002 - 2.bmp")) return 0;
+  // Direct opening accepts only the archive and selected member.
   return argc==2 && (!wcscmp(argv[1],L"sample.7z|2.bmp") ||
                      !wcscmp(argv[1],L"sample.zip|2.bmp")) ? 0 : 1;
 }
@@ -56,19 +65,20 @@ int TestPrepareImages()
   if (owner->Open(NULL,source,L"",NULL,NULL)!=S_OK) return 21;
   const int direct=CheckDirectOpen(agent,source);
   if (direct) return direct;
-  Prepare prep;
-  prep.arc=&agent->GetArc();
-  prep.folder=L"images";
-  prep.havePassword=true;
-  prep.includeLocked=true;
-  prep.password=L"PreviewTest";
+  ImageScan scan;
+  scan.arc=&agent->GetArc();
+  scan.havePassword=true;
   UInt32 count=0;
-  if (prep.arc->Archive->GetNumberOfItems(&count)!=S_OK) return 22;
+  if (scan.arc->Archive->GetNumberOfItems(&count)!=S_OK) return 22;
   for (UInt32 i=0;i<count;i++) {
     UString path;
-    if (prep.arc->GetItem_Path(i,path)!=S_OK) return 23;
+    if (scan.arc->GetItem_Path(i,path)!=S_OK) return 23;
     if (path==L"2.bmp") {
-      prep.selected=i;
+      scan.selected=i;
+      if (scan.ProcessVirt()!=S_OK) return 27;
+      Prepare prep(scan);
+      prep.folder=L"images";
+      prep.password=L"PreviewTest";
       if (prep.ProcessVirt()!=S_OK) return 24;
       return prep.first==L"images\\0000000002 - 2.bmp"?0:25;
     }

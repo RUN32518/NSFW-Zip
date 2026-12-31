@@ -34,6 +34,9 @@ NSFW-Zip 1.4.0  |  Windows x64
   输入的密码不会传回。关闭压缩包后不保留缩略图缓存。
   缩略图使用系统图像解码器。损坏、解码器不支持、超过 32 MiB 或
   超过 6400 万像素的图片显示类型图标。纯内存嵌套包不生成缩略图。
+  在大图标视图中，将鼠标悬停在包内图片的类型图标上，可查看缩略图
+  是否在等待或加载、需要解锁、超过限制或加载失败。系统无法识别
+  图片格式时，可能是缺少相应的解码器，也可能是文件已损坏。
 
   安装或升级时检测 Honeyview，检测到后默认使用它连续浏览图片。
   未检测到或首次使用便携版时，默认沿用 7-Zip 的方式，临时提取所选
@@ -43,8 +46,11 @@ NSFW-Zip 1.4.0  |  Windows x64
   询问。文件名加密时，NSFW-Zip 打开目录也需要密码。两个程序不会
   共享密码。直读会传递压缩包路径及选中图片的包内路径。
   嵌套包等无法直接交给 Honeyview 时，会询问是否临时提取包内图片。
-  选择「否」即取消。超过 5000 张或 512 MiB 时会再次询问。
-  临时文件包含解密后的图片。请保留文件管理器窗口直至看图结束。
+  首次确认会显示本次图片数量和按解压后大小估算的临时空间。打开
+  公开图片时，尚未解锁的加密图片会跳过，不计入本次估算。
+  超过 5000 张或 512 MiB 时会再次询问。两次确认均默认选择「否」，
+  选择「否」即取消提取。加密图片解密后以明文暂存。
+  请保留文件管理器窗口直至看图结束。
   正常关闭查看器后会清理临时目录。复用已有窗口时可能保留到文件
   管理器退出。预览时的编辑不会写回原包。
 
@@ -61,12 +67,20 @@ NSFW-Zip 1.4.0  |  Windows x64
   同一压缩包中的子目录连续编号。磁盘上已有同名项目时会询问。
   四种重命名模式默认过滤常见系统元数据，开关在「工具 → 选项 → 设置」。
   过滤后仅剩一个顶层散文件或只有空目录时，直接保留原结构。
+  自动解压或重命名解压在最后写入时出错，会保留源包和已写入的
+  新增文件，并尝试恢复本次覆盖的原文件。错误提示会列出输出目录、
+  实际写入的文件数和首尾文件。无法恢复时，按提示中的备份路径
+  找回原文件。批量任务可双击失败项查看详情。
 
 解压结果预览与比较
   整包提取时，在「解压文件…」中点击「预览…」。左侧显示包内目录，
   右侧显示预计输出。选择节点查看路径。多个压缩包可逐个切换预览。
   可试选解压方式、目标目录和本次重命名解压的元数据过滤选项。
-  点击「应用」返回解压窗口，取消则放弃预览中的改动。
+  生成预览时可以继续调整选项或取消。最新结果显示后，点击「应用」
+  将选择带回解压窗口。取消则放弃预览中的改动。
+  切换解压方式或过滤选项后，尽量保留目录的展开状态和左侧选中项，
+  右侧定位到新的预计输出位置。若选中项被过滤，右侧取消选中，
+  路径栏会提示「已过滤，不会输出」。切换压缩包后重新定位。
   过滤、自动编号与已有目标会标在树中。需要读取内容才能确定的项目
   标为待确认。预览不会写入目标或删除源文件，正式解压会重新检查。
   单独选择包内部分文件仍使用普通提取。
@@ -77,25 +91,48 @@ NSFW-Zip 1.4.0  |  Windows x64
   图片左侧为磁盘文件，右侧为包内文件。缩略图只在内存中
   生成。单张超过 32 MiB、损坏或无法解码时，该侧显示状态。取消输入
   密码后仍可查看磁盘图片。请以文件比较结果为准。
-  大小相同会逐字节比较。可取消比较，关闭后自行决定是否覆盖。
+  文件大小不同时，图片比较窗口会先显示「文件内容不同（大小不同）」，
+  再加载预览。「取消预览」可停止加载并保留结论。如果目标文件发生
+  变化，请重新比较。大小相同时仍会逐字节比较，可随时取消比较。
+  关闭窗口后自行决定是否覆盖。
   无法读取、密码有误或目标变化时，请检查文件后重试。
   比较加密文件可能需要单独输入密码。固实包可能需要读取前面的数据。
 
 密码与编码
   在「工具 → 选项 → 密码」打开密码管理器。可手动添加名称、密码和备注。
+  「添加」会新增一条记录，「修改」会更新选中项。「确定」保存整个列表。
+  未提交输入就切换记录或点「确定」时，可选择应用、放弃或继续编辑。
+  关闭时确认放弃会撤销本窗口所有未保存的修改。
+  如果其他窗口已保存新内容，本次保存会停止，当前编辑仍留在窗口中。
+  请先核对需要保留的内容，再重新打开管理器编辑。列表变化后请重新选择密码。
   下拉框优先显示名称，未命名的记录会显示密码。管理器中密码明文可见。
   勾选「全部应用」可将当前密码用于本批剩余压缩包。不会自动遍历密码库。
   文件名乱码时在「编码」页启用预览，或手动指定文件名编码。
   旧 ZIP 的密码编码单独选择。更改文件名编码不会修正密码编码。
+  文件管理器按面板和压缩包分别保留本次选择。返回外层 ZIP 或缩放
+  缩略图时，仍使用该包解锁成功时的密码编码，不改变默认设置。
 
 包内搜索
   在压缩包的文件列表按 Ctrl+F，或选「查看 → 搜索压缩包…」。
   如果 Ctrl+F 已用于相邻包切换，原快捷键仍然有效。
   输入文件名关键字，或用分号分隔多个通配符，例如 *.jpg;*.png。
   默认包含子文件夹。可选「仅显示图片」或「仅显示文件夹」。
-  按 Enter 回到列表，双击打开结果。选中后点「解压」只提取所选项，
-  选中文件夹会提取其中全部内容。「定位原目录」会转到结果所在目录。
-  按 Esc 或点「关闭」返回搜索前的浏览位置。
+  面板变窄时搜索栏自动换行，必要时缩短按钮和选项名称。
+  拉宽面板会恢复完整名称，搜索内容和筛选条件保持不变。
+  输入法选词结束后再搜索。在输入框按 Enter 立即搜索并进入结果列表。
+  Tab 依次移到类型、包含子文件夹、定位原目录、关闭、结果列表。
+  Shift+Tab 反向移动。不可用的按钮会跳过。双面板的文件列表中，
+  Tab 仍切换面板。在复选框上按空格切换范围，在按钮上按 Enter
+  执行该操作。类型下拉框展开时，Esc 先收起下拉框，再按一次关闭搜索。
+  状态栏显示「正在搜索…」，完成后显示匹配数量。选中项目时还会
+  显示已选数量。空列表会提示「未找到匹配项」或「此文件夹为空」。
+  状态栏空间不足时，数字按「已选数/匹配数」或仅匹配数显示。
+  双击打开结果。选中后点「解压」只提取所选项，
+  选中文件夹会提取其中全部内容。「定位原目录」会在原目录中选中
+  当前结果。按 Esc 或点「关闭」恢复搜索前的浏览位置和选区。
+  即使多个文件的包内路径完全相同，也能分别选中。
+  如果搜索期间改过排序、视图或缩略图大小，关闭后会保留这些调整，
+  并尽量让原来浏览的条目留在屏幕内。
 
 文件名对照、相邻压缩包和设置迁移
   在 ZIP 内点击「编码 → 对照预览及其他编码…」。表格按行对照
@@ -106,6 +143,8 @@ NSFW-Zip 1.4.0  |  Windows x64
   在外层压缩包中，使用「查看」菜单中的上一个或下一个压缩包，
   或按 Alt+↑ / Alt+↓。按所在目录的文件名自然顺序切换，
   常见分卷只列首卷，首尾不循环。失败或取消时保留原包与位置。
+  在首包继续向前、末包继续向后，或目录中没有其他可切换的压缩包时，
+  当前面板的状态栏会提示约两秒，选区和滚动位置保持不变。
   在「工具 → 选项 → 预览 → 相邻压缩包」中可开关或修改快捷键。
   点击输入框并按组合键，用 Backspace 清空。仅当前文件列表响应。
   快捷键默认启用，双面板默认关闭。在双面板启用后，默认的 Alt+↑
@@ -118,14 +157,16 @@ NSFW-Zip 1.4.0  |  Windows x64
 
 批量提取
   选中多个压缩包提取时，可在进度窗口展开「详细信息」查看每包的
-  状态、大小和原因。双击任务查看完整信息。选中一项可打开源包所在
-  文件夹。成功时，已展开的列表保留到关闭，否则窗口自动关闭。
-  勾选「仅显示失败和跳过项」即时筛选，取消勾选恢复全部任务。
-  筛选时仍显示整批统计，右侧显示筛选后的数量。删除失败也会列出。
+  状态、大小和原因。双击任务查看完整信息。选中一项后点击
+  「打开源包所在文件夹」可定位原压缩包。成功时，已展开的列表
+  保留到关闭，否则窗口自动关闭。
+  「仅显示异常任务」和「复制异常列表」都包括解压失败、跳过和源包
+  删除失败的任务。取消勾选恢复全部任务。筛选时仍显示整批统计，
+  右侧显示筛选后的数量。
   同一批次中收起列表、重新展开或重试都会保留勾选状态。
   遇到暂时不知道密码的包，可跳过并继续处理后续包。整批结束后，
-  有异常时自动展开列表，可复制失败列表或点击「重试失败和跳过项」。
-  重试会重新提取整个失败或跳过的包。解压成功但删除失败的包不重试。
+  有异常时自动展开列表。「重试失败和跳过项」会重新提取整个失败或
+  跳过的包。解压成功但删除失败的包不重试。
   关闭窗口后不保留队列。
 
 任务操作与进度
@@ -134,13 +175,17 @@ NSFW-Zip 1.4.0  |  Windows x64
   复制的是文件路径，打开的是所在目录。删除失败计入完成并单列数量。
   可选中等待、失败或跳过的任务，右键选择「为选中任务
   指定密码…」。可以分组设置，留空确定可清除，取消则保持原值。
+  状态列和双击打开的任务详情会在原状态后显示「已指定密码」。
+  这只表示已指定，尚未验证密码是否正确。清除后标记立即消失。
   指定密码优先于「全部应用」，仅用于本批选中项。密码错误时重新询问。
   失败或跳过的任务仍需手动重试。
   本轮结束后，「重试选中的任务」只处理选中的失败和跳过项。
   「仅重试因密码跳过的任务」处理整批中仍因密码跳过的包，不限于选区。
   进度窗口分别显示本轮与当前包的进度。速度和剩余时间按最近约 5 秒
   的压缩数据处理量估算，数据不足时显示「—」。暂停、等待密码和
-  等待重名选择的时间不计入用时。重试时重新计时。
+  等待重名选择的时间不计入用时。为其他任务指定密码时，当前包
+  继续解压并计时。如果下一包需要等待指定窗口关闭，用时、速度和
+  剩余时间会暂停更新。重试时重新计时。
   「工具 → 选项 → 设置」中的「全部任务完成后播放提示音」默认关闭。
   开启后每轮结束时请求播放一次系统提示音，取消时不播放。
 
@@ -149,7 +194,14 @@ NSFW-Zip 1.4.0  |  Windows x64
   普通解压保留源包。「并删除」命令默认关闭。选择该命令或在本次
   提取中明确勾选删除，才会在整包输出和可用校验成功后尝试删除。
   部分提取、跳过、失败或缺卷时保留相应源包。批处理逐包判断。
+  分卷请选择首卷，如 part1.rar 或 part01.rar。编号进位到 part100.rar
+  时仍按同组处理。单独选中续卷时请核对提示中的首卷名称。
+  引擎报告缺卷时，预览会显示缺少的卷名并禁用「应用」。
+  只有实际打开并确认属于本组的分卷才会纳入删除范围。
   全局删除方式默认为回收站。永久删除无法从回收站还原。
+  解压窗口和右键删除命令会显示本次采用的方式。整批及重试均沿用
+  该方式。修改设置后，请重新打开解压窗口或右键菜单以使用新方式。
+  回收失败时保留未能回收的源文件，不自动改用永久删除。
   多个分卷不能保证一起删除。请检查异常报告中列出的剩余卷。
   不含内容校验值的格式只能依据引擎结果和输出情况判断。
 
@@ -201,6 +253,10 @@ Verify a password in NSFW-Zip when opening an image, or select Unlock
 thumbnails. Honeyview does not share passwords with NSFW-Zip. Unsupported
 images, entries over 32 MiB or 64 megapixels, and archives nested only in
 memory keep the file type icon.
+In Large icons view, hover over an image's file type icon to see whether
+the thumbnail is queued, loading, locked, over a limit or failed to load.
+If Windows cannot recognize the format, the decoder may be missing or the
+file may be damaged.
 
 With Honeyview selected, double-click an image to browse from that entry.
 Honeyview can read common
@@ -208,7 +264,11 @@ encrypted ZIP and 7z archives and prompts for its own password. For encrypted
 headers you may have to enter it in both applications. Only the archive and
 member paths are passed to Honeyview. If the archive cannot be handed off
 directly, e.g. a nested archive, temporary extraction requires confirmation.
-Above 5000 images or 512 MiB there is a second confirmation.
+The first prompt shows the number of images and the estimated temporary
+space based on their uncompressed sizes. When you open a public image,
+locked images are skipped and excluded from the estimate. Above 5000
+images or 512 MiB there is a second confirmation. Both prompts default
+to No. Choose No to cancel extraction.
 Temporary images are unencrypted. Keep the file
 manager open while browsing. Cleanup normally runs when the viewer closes
 or, for reused viewer windows, when the file manager exits. Edits to these
@@ -220,13 +280,26 @@ Collapse removes a chain of single folders. Flatten gathers files in one
 folder and numbers duplicate names. All Folders preserves the tree and
 numbers renamed subfolders. The four rename modes filter common metadata
 by default. This can be disabled in Settings.
+If a final write fails during automatic or rename extraction, the archive
+and newly written files are kept. NSFW-Zip tries to restore originals it
+replaced. The error shows the output folder, the number of files written
+and the first and last files kept. If restoration fails, use the backup
+path in the message to recover the original. In a batch, double-click
+the failed task for details.
 
 Extraction preview and comparison
 For whole archives, choose Preview in the Extract dialog. Compare the
 original tree on the left with the expected output on the right. Select
 a node for its path. For batches, select each archive in turn. Change
-the mode, destination or metadata filter for this operation. Apply returns
-the choices to Extract. Cancel discards the preview changes.
+the mode, destination or metadata filter for this operation. You can
+change options or cancel while the preview loads. Once the latest result
+appears, choose Apply to return your choices to Extract. Cancel discards
+the preview changes.
+When you change the mode or filter, the preview keeps the left selection
+and restores expanded folders where possible. The right tree selects the
+new output location. If the item is filtered out, the right selection
+clears and the path field shows "Filtered out, no output". Switching
+archives resets the selection.
 Filtered items, automatic numbering and disk conflicts are marked.
 Items requiring decoding may be pending. Preview never writes output or
 removes sources. Extraction checks the destination again. Partial selections
@@ -243,17 +316,39 @@ a separate password prompt. Solid archives may require reading earlier data.
 Image conflicts show the existing image on the left
 and the incoming one on the right. Thumbnails stay in memory. Each side
 reports files over 32 MiB, read failures or unsupported images separately.
-Cancelling a password prompt keeps the existing image visible. Use the
-byte comparison result to check whether the files match.
+Cancelling a password prompt keeps the existing image visible. If the
+file sizes differ, the result appears before the previews load. Choose
+Cancel preview to stop loading and keep the result. If the destination
+changes, compare again. For files of equal size, wait for the byte
+comparison to finish even if the images look identical.
 
 Archive search
 Press Ctrl+F in the archive list or choose View > Search archive.
 If Ctrl+F already switches archives, use the menu. Type part of a name
 or separate patterns with semicolons, for example *.jpg;*.png. Subfolders
 are included by default. Choose Images only or Folders only as needed.
-Press Enter to focus the list. Double-click to open a result. Extract
+In narrow panes the search bar wraps and may use shorter labels.
+Widen the pane to restore the full labels. Your search and filters stay in place.
+When using an IME, search waits until you finish composing text.
+In the search box, press Enter to apply the search and focus the results.
+Tab moves through the type filter, Include subfolders, Show in folder,
+Close and the results. Shift+Tab moves backward. Disabled buttons are skipped.
+In a dual-pane file list, Tab still switches panes. Press Space to toggle
+the checkbox or Enter to activate a focused button. If the type list is
+open, Esc dismisses it first. Press Esc again to close search.
+The status bar shows “Searching…” and then the number of matches.
+It also shows how many items you have selected. An empty list shows
+“No matches found” or “This folder is empty”.
+If space is limited, the status bar shows selected/matched counts
+or just the number of matches.
+Double-click to open a result. Extract
 copies the selection, including all contents of selected folders.
-Show in folder goes to the result. Esc or Close restores the original view.
+Show in folder selects the current result in its original folder.
+Esc or Close restores the previous view and selection. Files with
+identical paths inside the archive remain individually selectable.
+Changes to the sort order, view or thumbnail size stay in effect when
+you close search. NSFW-Zip tries to keep the item you were viewing
+on screen.
 
 Filename comparison, navigation and settings transfer
 In a ZIP, open Encoding > Compare and other encodings. Compare the same
@@ -265,6 +360,9 @@ choice changes saved defaults or password encoding.
 Use View > Previous archive / Next archive or Alt+↑ / Alt+↓ in a
 top-level archive. Common archives in the same folder are ordered by
 natural filename. Split sets appear once. Navigation stops at each end.
+If you try to go past either end or there are no other archives to open,
+the panel shows a status message for about two seconds. Your selection
+and scroll position stay in place.
 Cancellation and open failures leave the current location intact.
 Under Tools > Options > Preview > Adjacent archives, press a combination
 in either field or use Backspace to clear it. Shortcuts work in the focused
@@ -279,19 +377,29 @@ registration stay separate. Only import trusted files. Check permanent
 deletion preferences. Fix unavailable Honeyview paths before re-exporting.
 
 Use Passwords to manage entries. Select a password manually when prompted.
+Add creates a separate entry. Update changes the selected entry. OK saves
+the list. If you switch rows or click OK with pending input, you can apply
+it, discard it or keep editing. Confirming discard on close drops all
+unsaved changes in this window. If another window saved changes first,
+your edits stay open. Review them before reopening the manager to reapply
+them. If the password list changes, select again from the refreshed list.
 Select Apply to all to reuse it for the remaining archives in this batch.
 Unnamed entries show the password. The manager displays passwords in plain
 text. Filename encoding and legacy ZIP password encoding are separate.
+The file manager keeps password encoding separate for each open archive
+in each pane. Returning to an outer ZIP or resizing thumbnails uses the
+encoding that unlocked that ZIP. Your default setting stays unchanged.
 
 When extracting several archives, expand Details to see individual results.
-Double-click a row for the full reason or select it and choose Open folder
-to locate the archive. Toggle Show only failed and skipped tasks at any
-time. Removal failures remain visible. Filtering preserves batch totals
-and stays active through retries. Clear the checkbox to see all tasks.
+Double-click a row for the full reason. Select a task and choose
+Open source folder to locate the archive. Show only tasks with issues and
+Copy issue list both include failed extractions, skipped tasks and source
+removal failures. Filtering preserves batch totals and stays active through
+retries. Clear the checkbox to see all tasks.
 Skip a password prompt to continue with other jobs.
-After the batch finishes, problems expand the list automatically. Use Copy
-failures or Retry failed / skipped before closing. Retry processes entire
-archives and excludes successful extractions, even if source removal failed.
+If any issues remain when the batch finishes, the list opens automatically.
+Retry failed / skipped re-extracts entire failed or skipped archives.
+Successful extractions are never retried, even if source removal failed.
 Closing the window discards the queue.
 
 Batch actions and progress
@@ -305,13 +413,19 @@ regardless of selection.
 Right-click waiting, failed or skipped tasks
 and choose Assign password to selected tasks. Repeat for each group.
 Confirm with a blank field to clear the assignment, or cancel to keep it.
+The Status column and task details show “Password set” next to the original
+status. The password is verified during extraction. Clearing the assignment
+removes the label immediately.
 Assignments override Apply to all only for the selected tasks in this
 batch. A wrong password prompts again. Retry failed or skipped tasks
 manually.
 The window shows both round and current archive progress. Speed and time
 left use about five seconds of compressed input history. A dash means
-there is too little data. Pauses and password or conflict prompts stop
-the clock. A retry starts a fresh timer.
+there is too little data. Pausing or waiting for a password or conflict
+decision stops the clock. While you assign a password to other tasks,
+the current archive continues extracting and the clock keeps running.
+If the next archive has to wait for the assignment dialog to close,
+elapsed time, speed and time left stay fixed. A retry starts a fresh timer.
 Under Tools > Options > Settings, Play a sound when all tasks finish is
 off by default. Enable it for one system sound per completed round.
 Cancelling a round suppresses the sound.
@@ -320,7 +434,16 @@ Ordinary extraction keeps the source. Delete variants are disabled by default.
 When requested, deletion requires complete output and successful available
 checks. Formats without content checksums rely on the engine and output.
 Skipped or failed archives are retained. Review errors for individual volumes.
+Select the first volume, such as part1.rar or part01.rar. The set stays
+grouped as the number reaches part100.rar. If you select a later volume
+alone, check the suggested first volume names. When the engine reports a
+missing volume, the preview names it and disables Apply. Only volumes
+opened by the engine and confirmed as part of the set qualify for deletion.
 The default is the Recycle Bin. Permanent deletion cannot be undone there.
+The extraction dialog and context menu show which method will be used.
+It applies to the entire batch, including retries. After changing the setting,
+reopen the dialog or menu to use the new method. If recycling fails, the
+remaining files are kept. NSFW-Zip never switches to permanent deletion.
 
 Close the application and upgrade in place. An older context menu may remain
 until the next sign-in. Restarting the PC is optional, unchecked by default

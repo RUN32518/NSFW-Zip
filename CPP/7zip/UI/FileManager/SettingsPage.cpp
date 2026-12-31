@@ -2,7 +2,7 @@
 // SettingsPage.cpp
 
 #include "StdAfx.h"
-#include "Desktop.h"
+#include "PageSettings.h"
 
 #include <CommCtrl.h>
 
@@ -285,6 +285,13 @@ static void AddSize_MB(UString &s, UInt64 size)
 
 LONG CSettingsPage::OnApply()
 {
+  NDesk::PageSettings page;
+  const LRESULT deletion=SendMessageW(GetItem(6362),CB_GETCURSEL,0,0);
+  if (_wasChanged && deletion!=0 && deletion!=1)
+  {
+    MessageBoxW(*this,NDesk::Tr(L"请选择源文件删除方式。",L"Choose a source deletion method."),L"NSFW-Zip",MB_ICONWARNING);
+    return PSNRET_INVALID_NOCHANGEPAGE;
+  }
   if (_wasChanged)
   {
     CFmSettings st;
@@ -294,51 +301,42 @@ LONG CSettingsPage::OnApply()
     st.ShowGrid = IsButtonCheckedBool(IDX_SETTINGS_SHOW_GRID);
     st.SingleClick = IsButtonCheckedBool(IDX_SETTINGS_SINGLE_CLICK);
     st.AlternativeSelection = IsButtonCheckedBool(IDX_SETTINGS_ALTERNATIVE_SELECTION);
-    // st.Underline = IsButtonCheckedBool(IDX_SETTINGS_UNDERLINE);
-    
     st.ShowSystemMenu = IsButtonCheckedBool(IDX_SETTINGS_SHOW_SYSTEM_MENU);
-
-    st.Save();
-    if (!NDesk::Save(L"BatchSound",IsButtonCheckedBool(IDX_SETTINGS_BATCH_SOUND)) ||
-        !NDesk::Save(L"OpenOutput",IsButtonCheckedBool(6360)) ||
-        !NDesk::Save(L"PermanentDelete",SendMessageW(GetItem(6362),CB_GETCURSEL,0,0)==1))
-      return PSNRET_INVALID_NOCHANGEPAGE;
-    SaveCleanMetadata(IsButtonCheckedBool(IDX_SETTINGS_CLEAN_METADATA));
-    _wasChanged = false;
+    st.Queue(page);
+    page.Set(L"BatchSound",IsButtonCheckedBool(IDX_SETTINGS_BATCH_SOUND));
+    page.Set(L"OpenOutput",IsButtonCheckedBool(6360));
+    page.Set(L"PermanentDelete",deletion==1);
+    page.Set(L"CleanMetadata",IsButtonCheckedBool(IDX_SETTINGS_CLEAN_METADATA));
   }
-
   #ifndef UNDER_CE
-  if (_largePages_wasChanged)
-  {
-    if (IsLargePageSupported())
-    {
-      const bool enable = IsButtonCheckedBool(IDX_SETTINGS_LARGE_PAGES);
-      NSecurity::EnablePrivilege_LockMemory(enable);
-      SaveLockMemoryEnable(enable);
-    }
-    _largePages_wasChanged = false;
-  }
+  const bool changeLargePages=_largePages_wasChanged && IsLargePageSupported();
+  const bool largePages=IsButtonCheckedBool(IDX_SETTINGS_LARGE_PAGES);
+  if (changeLargePages) page.Set(L"LargePages",largePages);
   #endif
-
   if (_memx_wasChanged)
   {
-    UInt32 val = (UInt32)(Int32)-1;
     if (IsButtonCheckedBool(IDX_SETTINGS_MEM_SET))
     {
       UString s;
       GetItemText(IDE_SETTINGS_MEM_SPIN_EDIT, s);
       const wchar_t *end;
-      val = ConvertStringToUInt32(s.Ptr(), &end);
-      if (s.IsEmpty() || *end != 0 || val > (1u << 30))
+      const UInt32 val=ConvertStringToUInt32(s.Ptr(), &end);
+      if (!val || *end != 0 || val > (1u << 30))
       {
-        // L"Incorrect value"
-        ShowErrorMessage(*this, NError::MyFormatMessage(E_INVALIDARG));
-        return PSNRET_INVALID;
+        MessageBoxW(*this,NDesk::Tr(L"请输入有效的解压内存限制（正整数，单位 GB）。",
+            L"Enter a valid extraction memory limit in GB (a positive integer)."),L"NSFW-Zip",MB_ICONWARNING);
+        return PSNRET_INVALID_NOCHANGEPAGE;
       }
+      page.Set(L"MemLimit",val,NDesk::PageSettings::Extraction);
     }
-    NExtract::Save_LimitGB(val);
-    _memx_wasChanged = false;
+    else
+      page.Remove(L"MemLimit",NDesk::PageSettings::Extraction);
   }
+  if (!page.Save(*this)) return PSNRET_INVALID_NOCHANGEPAGE;
+  #ifndef UNDER_CE
+  if (changeLargePages) NSecurity::EnablePrivilege_LockMemory(largePages);
+  #endif
+  _wasChanged=_largePages_wasChanged=_memx_wasChanged=false;
 
   /*
   if (_wasChanged_MemLimit)

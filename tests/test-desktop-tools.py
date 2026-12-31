@@ -189,6 +189,76 @@ def transfer_suite():
         assert snapshot(winreg.OpenKey(k,'Extraction'))['PathHistory'][0]==sentinel
     print('PASS invalid version, damaged/missing data, menu, ranges, viewer, exclusions',flush=True)
 
+def page_suite():
+    # Only the test product and its private hive can exercise injected write errors.
+    panel=winreg.CreateKey(second,'FM')
+    extraction=winreg.CreateKey(second,'Extraction')
+    viewer=fixture('page-viewer')/'Honeyview.exe'
+    viewer.write_bytes(b'fixture only')
+    def state():
+        groups=[(second,'BatchSound OpenOutput PermanentDelete CleanMetadata ImageViewerPath UseHoneyview '
+                        'MenuPreviewLimit MenuPreviewTree ArchiveKeys FileCP PasswordCP PreviewUncertain'),
+                (panel,'ShowDots ShowRealFileIcons FullRow ShowGrid SingleClick AlternativeSelection ShowSystemMenu'),
+                (extraction,'MemLimit')]
+        return {n:v for k,names in groups for n,v in snapshot(k).items() if n in names.split()}
+    def apply(index,failure='',invalid=False):
+        if failure:os.environ['NSFW_FAIL_WRITE']=failure
+        try:p,main,sheet=open_page(index,desktop)
+        finally:os.environ.pop('NSFW_FAIL_WRITE',None)
+        try:
+            before=state()
+            if index==4:
+                v=page(sheet,6362)
+                send(get(v,2501),245,0,None)
+                send(get(v,6362),0x14e,1,None)
+                send(v,273,6362+65536,get(v,6362))
+                if not send(get(v,100),240,0,None):send(get(v,100),245,0,None)
+                put(get(v,101),'' if invalid else '2')
+            elif index==8:
+                v=page(sheet,6379)
+                send(get(v,6374),245,0,None)
+                put(get(v,6375),viewer)
+                put(get(v,6379),'0' if invalid else '23')
+                send(get(v,6380),245,0,None)
+            else:
+                v=page(sheet,6306)
+                choose(v,6306,65001)
+                choose(v,6307,936)
+                if invalid:send(get(v,6307),0x14e,c.c_size_t(-1).value,None)
+            click(sheet,0x3021)
+            if failure or invalid:
+                err=wait_for(p.pid,lambda h:label(h)=='NSFW-Zip' and get(h,65535))
+                isolation.verify()
+                msg=label(get(err,65535))
+                user.PostMessageW(err,16,0,0)
+                wait(lambda:user.IsWindowEnabled(sheet))
+                if failure:
+                    assert ('未能恢复' if failure=='rollback' else '原设置已保留') in msg,msg
+                else:assert {4:'内存限制',8:'1 到 30',6:'有效的文件名'}[index] in msg,msg
+            else:
+                wait(lambda:not user.IsWindowEnabled(get(sheet,0x3021)))
+                isolation.verify()
+        finally:
+            finish(p,main,sheet,False)
+            isolation.verify()
+        after=state()
+        if failure=='rollback':
+            assert after.pop('PasswordCP')[0]==936 and after==before
+        elif failure or invalid:assert after==before,(index,failure)
+        elif index==4:assert after['PermanentDelete'][0]==1 and after['MemLimit'][0]==2
+        elif index==8:assert after['ImageViewerPath'][0]==str(viewer) and after['MenuPreviewLimit'][0]==23
+        else:assert after['FileCP'][0]==65001 and after['PasswordCP'][0]==936
+    winreg.SetValueEx(second,'PermanentDelete',0,winreg.REG_DWORD,0)
+    winreg.SetValueEx(second,'FileCP',0,winreg.REG_DWORD,932)
+    if 'PasswordCP' in snapshot(second):winreg.DeleteValue(second,'PasswordCP')
+    isolation.verify()
+    for index,name in [(4,'MemLimit'),(8,'ArchiveKeys'),(6,'PreviewUncertain')]:
+        apply(index,invalid=True)
+        apply(index,name)
+        if index==6:apply(index,'rollback')
+        apply(index)
+        print('PASS page validation, write failure, cancel and successful apply',index,flush=True)
+
 def encoding_suite():
     start()
     switch('PermanentDelete',0)
@@ -302,9 +372,51 @@ def failures():
     finally:stop(p,main)
     print('PASS password cancellation and corrupt neighbour preserve subdirectory',flush=True)
 
+def installed_vault():
+    private=isolation.local(OUT/'installed.dat.test-vault')
+    isolation.require(not private.exists() and os.environ['NSFW_TEST_HIVE']==str(OUT/'installed.dat'),
+                      'Expected the test-only vault and hive')
+    windows_open=[]
+    try:
+        for name,pw in [('one',password),('two',other)]:
+            p=subprocess.Popen([desktop/'NSFW-Zip.exe',OUT])
+            main=wait_for(p.pid,lambda w:str(OUT) in label(w))
+            click(main,903)
+            v=wait_for(p.pid,lambda h:get(h,108) and get(h,109))
+            windows_open.append((p,main,v))
+            put(get(v,102),name)
+            put(get(v,103),pw)
+            send(v,273,105,None)
+        p,main,v=windows_open[0]
+        click(v)
+        wait(lambda:user.IsWindowEnabled(main))
+        isolation.verify()
+        saved=private.read_bytes()
+        assert saved and password.encode('utf-16le') not in saved
+        p,main,v=windows_open[1]
+        click(v)
+        alert=wait_for(p.pid,lambda h:get(h,65535) and '其他窗口' in label(get(h,65535)))
+        isolation.verify()
+        assert private.read_bytes()==saved
+        user.PostMessageW(alert,16,0,0)
+        wait(lambda:user.IsWindowEnabled(v))
+        click(v,2)
+        confirm=wait_for(p.pid,lambda h:get(h,6) and get(h,7))
+        click(confirm,6)
+        wait(lambda:user.IsWindowEnabled(main))
+        assert private.read_bytes()==saved
+        print('PASS installed test managers reject stale saves in the private vault',flush=True)
+    finally:
+        for p,main,v in windows_open:
+            if user.IsWindow(v):p.kill();p.wait()
+            else:stop(p,main)
+        isolation.verify()
+
 try:
     encoding_suite()
     failures()
 finally:
     reset()
 transfer_suite()
+page_suite()
+installed_vault()

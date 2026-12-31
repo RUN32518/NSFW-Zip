@@ -26,12 +26,41 @@ try {
     $launch = '  CTmpProcessInfoRelease tmpProcessInfoRelease(*tpi);'
     if (!$openSrc.Contains($launch)) { throw 'Preview test handoff changed' }
     [IO.File]::WriteAllText($openFile,$openSrc.Replace($launch, '  if (!editMode) return;' + [Environment]::NewLine + $launch))
+    # Request a list infotip inside this test copy, without moving the user's
+    # pointer. A fresh batch lets us observe Loading before the next UI tick.
+    $panel = (Resolve-Path Panel.cpp).Path
+    $src = [IO.File]::ReadAllText($panel)
+    $entry = '    case kShiftSelectMessage:'
+    if (!$src.Contains($entry)) { throw 'Thumbnail probe entry point changed' }
+    $probe = @'
+    case WM_APP+821:
+    {
+      if (lParam) { StopThumbnails(); StartThumbnails(); UpdateThumbnails(); }
+      wchar_t text[256]=L"Sample";
+      NMLVGETINFOTIPW tip={};
+      tip.hdr.hwndFrom=_listView;
+      tip.hdr.idFrom=(UINT_PTR)::GetDlgCtrlID(_listView);
+      tip.hdr.code=LVN_GETINFOTIPW;
+      tip.pszText=text;
+      tip.cchTextMax=256;
+      tip.iItem=(int)wParam;
+      ::SendMessageW(*this,WM_NOTIFY,tip.hdr.idFrom,(LPARAM)&tip);
+      return ::SetWindowTextW(*this,text);
+    }
+'@
+    [IO.File]::WriteAllText($panel,$src.Replace($entry,$probe + [Environment]::NewLine + $entry))
     $file = (Resolve-Path FM.cpp).Path
     $src = [IO.File]::ReadAllText($file)
     $entry = 'status = NPreview::ReadMenu(tailString);'
     if (!$src.Contains($entry)) { throw 'Preview test entry point changed' }
     [IO.File]::WriteAllText($file,$src.Replace($entry,'extern int TestPrepareImages(); status = TestPrepareImages();'))
-    [IO.File]::AppendAllText((Resolve-Path ImagePreview.cpp).Path,"`n" + [IO.File]::ReadAllText("$root\tests\preview-engine.cpp"))
+    # Never fall back to an installed viewer if the test path is lost.
+    $preview = (Resolve-Path ImagePreview.cpp).Path
+    $src = [IO.File]::ReadAllText($preview)
+    $fallback = 'return NDesk::FindHoneyview();'
+    if (!$src.Contains($fallback)) { throw 'Viewer lookup changed' }
+    [IO.File]::WriteAllText($preview,$src.Replace($fallback,'return UString();') +
+        [Environment]::NewLine + [IO.File]::ReadAllText("$root\tests\preview-engine.cpp"))
     & $env:ComSpec /d /c ('call "' + $vars + '" && set "CL=/DNSFWZIP_PORTABLE" && nmake /NOLOGO PLATFORM=x64') *> "$work\compile.log"
     if ($LASTEXITCODE) { throw "Preview test build failed. See $work\compile.log" }
     $engine = (Resolve-Path x64\NSFW-Zip.exe).Path
@@ -46,6 +75,8 @@ try {
     $env:NSFW_PREVIEW_VIEWER=(Get-FileHash -LiteralPath "$work\viewer.exe").Hash
     python -X utf8 tests/test-preview.py $engine "$work\viewer.exe"
     if ($LASTEXITCODE) { throw 'Preview tests failed' }
+    python -X utf8 tests/test-preview-confirm.py $engine "$work\viewer.exe"
+    if ($LASTEXITCODE) { throw 'Preview confirmation tests failed' }
     python -X utf8 tests/test-thumbnails.py
     if ($LASTEXITCODE) { throw 'Thumbnail tests failed' }
     python -X utf8 tests/test-thumbnails.py $engine

@@ -12,7 +12,7 @@ password="  中文！"+secrets.token_hex(6)+" "
 other="テスト"+secrets.token_hex(6)
 blob=None
 
-def make(name,filename,cp="utf8",pw=b"",flag=False,alias=None):
+def make(name,filename,cp="utf8",pw=b"",flag=False,alias=None,data=b"payload"):
     # A one-file STORE fixture permits independent raw name and ZipCrypto bytes.
     raw=filename.encode(cp)
     flags=int(bool(pw)) | (2048 if flag else 0)
@@ -20,7 +20,6 @@ def make(name,filename,cp="utf8",pw=b"",flag=False,alias=None):
     if alias:
         u=b"\1"+struct.pack("<I",zlib.crc32(raw))+alias.encode()
         extra=struct.pack("<HH",0x7075,len(u))+u
-    data=b"payload"
     crc=zlib.crc32(data)
     body=data
     if pw:

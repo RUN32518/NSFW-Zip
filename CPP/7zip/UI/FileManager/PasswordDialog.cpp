@@ -39,7 +39,7 @@ bool CPasswordDialog::OnInit()
   using namespace NDesk;
   HWND box=GetItem(IDE_PASSWORD_PASSWORD);
   _passwordEdit.Attach(EditOf(box));
-  FillPasswords(box);
+  FillPasswords(box,_vaultVersion);
   SetItemText(IDC_VAULT,Tr(L"密码管理器...",L"Password Manager..."));
   SetItemText(IDT_PASSWORD_CP,Tr(L"密码编码：",L"Password encoding:"));
   SetItemText(IDC_REUSE,Tr(L"全部应用",L"Apply to all"));
@@ -51,7 +51,10 @@ bool CPasswordDialog::OnInit()
     hint+=Tr(L" 个任务。留空可清除指定密码。",
         L" selected tasks in this batch. Leave blank to clear the assignment.");
     SetItemText(IDT_ARCHIVE,hint);
-  } else SetItemText(IDT_ARCHIVE,retryMessage.IsEmpty()?archive:retryMessage+L"\r\n"+archive);
+  } else {
+    const UString &path=PasswordArchive();
+    SetItemText(IDT_ARCHIVE,retryMessage.IsEmpty()?path:retryMessage+L"\r\n"+path);
+  }
   ShowItem_Bool(IDC_REUSE,!AssignmentCount && batch);
   ShowItem_Bool(IDC_SKIP_ARCHIVE,!AssignmentCount && allowSkip);
   if (AssignmentCount || !allowSkip) {
@@ -61,9 +64,10 @@ bool CPasswordDialog::OnInit()
     ::SetWindowPos(GetItem(IDOK), NULL, r.left, r.top, 0, 0,
         SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
   }
-  ShowItem_Bool(IDT_PASSWORD_CP,AssignmentCount || zip);
-  ShowItem_Bool(IDC_PASSWORD_CP,AssignmentCount || zip);
-  FillCP(GetItem(IDC_PASSWORD_CP),true,AssignmentCount ? AssignmentCP : passwordCP);
+  const bool showCP=AssignmentCount || PasswordIsZip();
+  ShowItem_Bool(IDT_PASSWORD_CP,showCP);
+  ShowItem_Bool(IDC_PASSWORD_CP,showCP);
+  FillCP(GetItem(IDC_PASSWORD_CP),true,AssignmentCount ? AssignmentCP : PasswordCodePage());
   CheckButton(IDX_PASSWORD_SHOW, ShowPassword);
   SetTextSpec();
   CModalDialog::OnInit();
@@ -82,7 +86,7 @@ bool CPasswordDialog::OnCommand(unsigned code,unsigned id,LPARAM param)
 {
   if (id==IDE_PASSWORD_PASSWORD && code==CBN_SELCHANGE)
     ::PostMessageW(*this,WM_COMMAND,IDC_PICK_PASSWORD,0);
-  if (id==IDC_PICK_PASSWORD) { NDesk::PickPassword(*this,GetItem(IDE_PASSWORD_PASSWORD)); return true; }
+  if (id==IDC_PICK_PASSWORD) { NDesk::PickPassword(*this,GetItem(IDE_PASSWORD_PASSWORD),_vaultVersion); return true; }
   return CModalDialog::OnCommand(code,id,param);
 }
 
@@ -90,7 +94,7 @@ bool CPasswordDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
 {
   if (buttonID == IDC_VAULT) {
     NDesk::Manager(*this);
-    NDesk::FillPasswords(GetItem(IDE_PASSWORD_PASSWORD));
+    NDesk::FillPasswords(GetItem(IDE_PASSWORD_PASSWORD),_vaultVersion);
     return true;
   }
   if (buttonID==IDC_SKIP_ARCHIVE && !AssignmentCount && NDesk::allowSkip) {NDesk::skip=true;End(IDCANCEL);return true;}
@@ -105,11 +109,12 @@ bool CPasswordDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
 
 void CPasswordDialog::OnOK()
 {
+  if (!NDesk::PickPassword(*this,GetItem(IDE_PASSWORD_PASSWORD),_vaultVersion)) return;
   ReadControls();
   if (AssignmentCount) AssignmentCP=NDesk::SelectedCP(GetItem(IDC_PASSWORD_CP));
   else {
     NDesk::reuse=NDesk::batch && IsButtonCheckedBool(IDC_REUSE);
-    if (NDesk::zip) NDesk::passwordCP=NDesk::SelectedCP(GetItem(IDC_PASSWORD_CP));
+    if (NDesk::PasswordIsZip()) NDesk::PasswordCodePage()=NDesk::SelectedCP(GetItem(IDC_PASSWORD_CP));
   }
   CModalDialog::OnOK();
 }

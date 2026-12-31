@@ -431,6 +431,7 @@ struct CTmpProcessInfo: public CTempFileInfo
   CImagePreview Preview;
   HWND Window;
   UString FullPathFolderPrefix;
+  NDesk::PasswordContext passwordContext;
   bool UsePassword;
   UString Password;
 
@@ -479,10 +480,12 @@ HRESULT CPanel::OpenAsArc(IInStream *inStream,
   }
 
   folderLink.VirtualPath = virtualFilePath;
-  NDesk::archive=virtualFilePath.IsEmpty() ? fs2us(folderLink.FilePath) : virtualFilePath;
+  NDesk::archive=folderLink.GetPasswordContext().path;
   NDesk::zip=NDesk::ZipPath(NDesk::archive);
   NDesk::fileCP=NextEncoding==(UInt32)-1 ? NDesk::Read(L"FileCP") : NextEncoding;
-  NDesk::passwordCP=NDesk::Read(L"PasswordCP");
+  // Changing the file-name encoding reopens the same archive.
+  NDesk::passwordCP=replace && !_parentFolders.IsEmpty() && _parentFolders.Back().FilePath==folderLink.FilePath
+      ? _parentFolders.Back().PasswordCP : NDesk::Read(L"PasswordCP");
   NDesk::detected=0;
   NDesk::ClearSamples();
   NextEncoding=(UInt32)-1;
@@ -511,6 +514,7 @@ HRESULT CPanel::OpenAsArc(IInStream *inStream,
  
   NDesk::CaptureSamples(folderLink.NameSamples,folderLink.AutomaticEncoding);
   folderLink.Password = ffp.Password;
+  folderLink.PasswordCP = NDesk::passwordCP;
   folderLink.Encoding = NDesk::fileCP ? NDesk::fileCP : NDesk::detected;
   folderLink.UsePassword = ffp.Encrypted;
 
@@ -647,7 +651,7 @@ HRESULT CPanel::OpenParentArchiveFolder()
       if (::MessageBoxW((HWND)*this, message, L"NSFW-Zip", MB_YESNOCANCEL | MB_ICONQUESTION) == IDYES)
       {
         if (OnOpenItemChanged(folderLink.FileIndex, fs2us(folderLink.FilePath),
-            folderLinkPrev.UsePassword, folderLinkPrev.Password) != S_OK)
+            folderLinkPrev.UsePassword, folderLinkPrev.Password, folderLinkPrev.GetPasswordContext()) != S_OK)
         {
           ::MessageBoxW((HWND)*this, MyFormatNew(IDS_CANNOT_UPDATE_FILE,
               fs2us(folderLink.FilePath)), L"NSFW-Zip", MB_OK | MB_ICONSTOP);
@@ -1058,6 +1062,7 @@ class CThreadCopyFrom: public CProgressThreadVirt
 public:
   UString FullPath;
   UInt32 ItemIndex;
+  NDesk::PasswordContext passwordContext;
 
   CMyComPtr<IFolderOperations> FolderOperations;
   CMyComPtr<IProgress> UpdateCallback;
@@ -1066,11 +1071,12 @@ public:
   
 HRESULT CThreadCopyFrom::ProcessVirt()
 {
+  NDesk::PasswordScope scope(passwordContext);
   return FolderOperations->CopyFromFile(ItemIndex, FullPath, UpdateCallback);
 }
       
 HRESULT CPanel::OnOpenItemChanged(UInt32 index, const wchar_t *fullFilePath,
-    bool usePassword, const UString &password)
+    bool usePassword, const UString &password, const NDesk::PasswordContext &context)
 {
   if (!_folderOperations)
   {
@@ -1079,6 +1085,7 @@ HRESULT CPanel::OnOpenItemChanged(UInt32 index, const wchar_t *fullFilePath,
   }
 
   CThreadCopyFrom t;
+  t.passwordContext = context;
   t.UpdateCallbackSpec = new CUpdateCallback100Imp;
   t.UpdateCallback = t.UpdateCallbackSpec;
   t.UpdateCallbackSpec->ProgressDialog = &t;
@@ -1126,7 +1133,7 @@ LRESULT CPanel::OnOpenItemChanged(LPARAM lParam)
 
   CDisableNotify disableNotify(*this); // do we need it??
 
-  HRESULT result = OnOpenItemChanged(fileIndex, fs2us(tpi.FilePath), tpi.UsePassword, tpi.Password);
+  HRESULT result = OnOpenItemChanged(fileIndex, fs2us(tpi.FilePath), tpi.UsePassword, tpi.Password, tpi.passwordContext);
   RefreshListCtrl(state);
   if (result != S_OK)
     return 0;
@@ -1820,6 +1827,8 @@ void CPanel::OpenItemInArchive(unsigned index, bool tryInternal, bool tryExterna
   tpi->FilePath = tempFilePath;
   tpi->NeedDelete = true;
   tpi->UsePassword = usePassword;
+  if (!_parentFolders.IsEmpty())
+    tpi->passwordContext = _parentFolders.Back().GetPasswordContext();
   tpi->Password = password;
   tpi->ReadOnly = IsThereReadOnlyFolder();
   if (IsHashFolder())

@@ -123,6 +123,7 @@ public:
   {
     enum_CommandInternalID CommandInternalID;
     int ExtractAction = -1;
+    bool PermanentDelete = false;
     UString Verb;
     UString UserString;
     // UString HelpString;

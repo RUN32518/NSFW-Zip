@@ -10,7 +10,6 @@
 void SaveRegLang(const UString &path);
 void ReadRegLang(UString &path);
 bool ReadCleanMetadata();
-void SaveCleanMetadata(bool enabled);
 
 void SaveRegEditor(bool useEditor, const UString &path);
 void ReadRegEditor(bool useEditor, UString &path);
@@ -20,6 +19,7 @@ void ReadRegDiff(UString &path);
 
 void ReadReg_VerCtrlPath(UString &path);
 
+namespace NDesk { class PageSettings; }
 struct CFmSettings
 {
   bool ShowDots;
@@ -32,7 +32,7 @@ struct CFmSettings
 
   bool ShowSystemMenu;
 
-  void Save() const;
+  void Queue(NDesk::PageSettings &page) const;
   void Load();
 };
 
@@ -40,7 +40,6 @@ struct CFmSettings
 // bool ReadLockMemoryAdd();
 
 bool ReadLockMemoryEnable();
-void SaveLockMemoryEnable(bool enable);
 
 void SaveFlatView(UInt32 panelIndex, bool enable);
 bool ReadFlatView(UInt32 panelIndex);

@@ -28,6 +28,8 @@
 #include "resource.h"
 #include "Desktop.h"
 #include "ArchiveKeys.h"
+#include "PageSettings.h"
+#include "../../../Common/StringToInt.h"
 #include "../Common/ArchivePreview.h"
 #include <commdlg.h>
 
@@ -171,8 +173,11 @@ class CPreviewPage: public NControl::CPropertyPage
     UString path;
     GetItemText(IDE_VIEW_PATH,path);
     path.Trim();
-    const unsigned limit=::GetDlgItemInt(*this,IDE_ROW_LIMIT,NULL,FALSE);
-    if (!limit || limit>NPreview::MaxRows) {
+    UString rows;
+    GetItemText(IDE_ROW_LIMIT,rows);
+    const wchar_t *end;
+    const UInt32 limit=ConvertStringToUInt32(rows.Ptr(),&end);
+    if (!limit || *end || limit>NPreview::MaxRows) {
       MessageBoxW(*this,Tr(L"请输入 1 到 30 之间的数量。",L"Enter a limit from 1 to 30."),L"NSFW-Zip",MB_ICONWARNING);
       return PSNRET_INVALID_NOCHANGEPAGE;
     }
@@ -180,12 +185,15 @@ class CPreviewPage: public NControl::CPropertyPage
       MessageBoxW(*this,Tr(L"请选择有效的 Honeyview.exe。",L"Choose a valid Honeyview.exe."),L"NSFW-Zip",MB_ICONWARNING);
       return PSNRET_INVALID_NOCHANGEPAGE;
     }
-    if ((viewerChanged && ((custom && !SaveViewerPath(path)) || !Save(L"UseHoneyview",custom))) ||
-        !Save(L"MenuPreviewLimit",limit) ||
-        !Save(L"MenuPreviewTree",IsButtonCheckedBool(IDC_TREE_PREVIEW)) || !keys.Save()) {
-      MessageBoxW(*this,Tr(L"无法保存预览设置。",L"Could not save preview settings."),L"NSFW-Zip",MB_ICONERROR);
-      return PSNRET_INVALID_NOCHANGEPAGE;
+    PageSettings page;
+    if (viewerChanged) {
+      if (custom) page.SetString(L"ImageViewerPath",path);
+      page.Set(L"UseHoneyview",custom);
     }
+    page.Set(L"MenuPreviewLimit",limit);
+    page.Set(L"MenuPreviewTree",IsButtonCheckedBool(IDC_TREE_PREVIEW));
+    page.Set(L"ArchiveKeys",keys.Pack());
+    if (!page.Save(*this)) return PSNRET_INVALID_NOCHANGEPAGE;
     archiveKeys=keys;
     viewerChanged=false;
     return PSNRET_NOERROR;
@@ -223,14 +231,21 @@ class CDesktopPage: public NControl::CPropertyPage
   LONG OnApply() Z7_override
   {
     using namespace NDesk;
-    if (GetItem(IDC_FILE_CP) &&
-        (!Save(L"FileCP",SelectedCP(GetItem(IDC_FILE_CP))) ||
-         !Save(L"PasswordCP",SelectedCP(GetItem(IDC_PASSWORD_CP))) ||
-         !Save(L"PreviewUncertain",IsButtonCheckedBool(IDC_PREVIEW))))
+    if (!GetItem(IDC_FILE_CP)) return PSNRET_NOERROR;
+    const UInt32 file=SelectedCP(GetItem(IDC_FILE_CP));
+    const UInt32 password=SelectedCP(GetItem(IDC_PASSWORD_CP));
+    if (SendItemMessage(IDC_FILE_CP,CB_GETCURSEL,0,0)==CB_ERR ||
+        SendItemMessage(IDC_PASSWORD_CP,CB_GETCURSEL,0,0)==CB_ERR ||
+        !ValidCP(file) || !ValidCP(password))
     {
-      MessageBoxW(*this,Tr(L"编码设置未保存。",L"Could not save settings."),L"NSFW-Zip",MB_ICONERROR);
+      MessageBoxW(*this,Tr(L"请选择有效的文件名和密码编码。",L"Select valid filename and password encodings."),L"NSFW-Zip",MB_ICONWARNING);
       return PSNRET_INVALID_NOCHANGEPAGE;
     }
+    PageSettings page;
+    page.Set(L"FileCP",file);
+    page.Set(L"PasswordCP",password);
+    page.Set(L"PreviewUncertain",IsButtonCheckedBool(IDC_PREVIEW));
+    if (!page.Save(*this)) return PSNRET_INVALID_NOCHANGEPAGE;
     return PSNRET_NOERROR;
   }
 };

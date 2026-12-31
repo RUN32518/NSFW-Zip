@@ -102,7 +102,7 @@ struct Layout {
         !h.SetValue(L"MenuLayout1",this,sizeof(*this));
   }
 };
-inline UString Label(unsigned id,bool zh,const UString &target) {
+inline UString Label(unsigned id,bool zh,const UString &target,const bool *permanent=NULL) {
   const wchar_t *const cn[]={L"解压文件",L"解压到当前位置",L"解压到 ",L"自动解压",L"重命名解压",L"重命名解压(消除)",L"重命名解压(合并)",L"重命名解压(全部)",
     L"打开压缩包",L"打开压缩包 ▶",L"测试压缩包",L"添加到压缩包...",L"压缩并邮寄...",L"添加到 .7z",L"压缩为 .7z 并邮寄",L"添加到 .zip",L"压缩为 .zip 并邮寄",L"CRC SHA ▶",L"NSFW-Zip ▶"};
   const wchar_t *const en[]={L"Extract files",L"Extract Here",L"Extract to ",L"Auto Extract",L"Extract and Rename",L"Extract and Rename (Collapse)",L"Extract and Rename (Flatten)",L"Extract and Rename (All Folders)",
@@ -115,7 +115,12 @@ inline UString Label(unsigned id,bool zh,const UString &target) {
   const unsigned k=id>=8?id-8:id;
   UString s((zh?cn:en)[k]);
   if (k==2) { s+=L"\""; s+=target; s+=L"\""; }
-  if (id>=8 && id<16) s+=zh?L"并删除":L" and Delete";
+  if (id>=8 && id<16) {
+    // The layout editor names the command independently of the current preference.
+    if (!permanent) s+=zh?L"并删除":L" and Delete";
+    else if (*permanent) s+=zh?L"并永久删除源文件":L" and Permanently Delete Source";
+    else s+=zh?L"并将源文件移至回收站":L" and Move Source to Recycle Bin";
+  }
   if (k==0) s+=L"...";
   return s;
 }

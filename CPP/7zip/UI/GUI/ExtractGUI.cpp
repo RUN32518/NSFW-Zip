@@ -202,6 +202,11 @@ HRESULT ExtractGUI(
 
   if (!options.TestMode)
   {
+#ifdef NSFWZIP_PLANNER
+    // A shell command may already have shown the mode. Keep it through all retries.
+    if (!options.PermanentDelete.Def && (showDialog || options.DeleteSource))
+      options.PermanentDelete.SetVal_as_Defined(NDesk::Read(L"PermanentDelete")==1);
+#endif
     FString outputDir = options.OutputDir;
     #ifndef UNDER_CE
     if (outputDir.IsEmpty())
@@ -214,6 +219,7 @@ HRESULT ExtractGUI(
       dialog.CanDelete=wildcardCensor.AreAllAllowed() && !options.StdInMode && !options.StdOutMode &&
           !options.ExcludeDirItems && !options.ExcludeFileItems;
       dialog.DeleteSource=options.DeleteSource;
+      dialog.PermanentDelete=options.PermanentDelete.Val;
       dialog.PreviewData.codecs=codecs;
       dialog.PreviewData.archives=&archivePathsFull;
       dialog.PreviewData.clean=ReadCleanMetadata();

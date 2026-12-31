@@ -789,7 +789,7 @@ retryArchive:
     if (options.PlanMode != NPlan::Ordinary)
     {
       const HRESULT planned = NPlan::ExtractPlanned(payload, arcPathsFull[i], arcPathsFull, options,
-          fi.Size + arcLink.VolumesSize, faeCallback, ecs, detail, *desktop->ProgressDialog);
+          fi.Size + arcLink.VolumesSize, faeCallback, ecs, detail, *desktop->ProgressDialog, task.output);
       if (planned == HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION) && NDesk::zip && desktop->PasswordWasAsked)
       {
         NDesk::retry = true;

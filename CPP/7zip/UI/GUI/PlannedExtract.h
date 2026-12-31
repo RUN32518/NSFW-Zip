@@ -7,5 +7,6 @@ HRESULT DecodeTar(const CArc &arc,const FString &dir,const CExtractOptions &opti
     IFolderArchiveExtractCallback *ui,CArchiveExtractCallback *ecs);
 HRESULT ExtractPlanned(const CArchiveLink &link, const UString &source,
     const UStringVector &sources, const CExtractOptions &options, UInt64 packSize,
-    IFolderArchiveExtractCallback *ui, CArchiveExtractCallback *callback, UString &error, CProgressDialog &progress);
+    IFolderArchiveExtractCallback *ui, CArchiveExtractCallback *callback, UString &error, CProgressDialog &progress,
+    UString &partialFolder);
 }

@@ -14,7 +14,7 @@
 namespace NPlan {
 namespace {
 enum Outcome { Unavailable, SameBytes, Different, Cancelled, Changed };
-const UINT askPassword=WM_APP+17, finished=WM_APP+18, previewReady=WM_APP+19;
+const UINT askPassword=WM_APP+17, finished=WM_APP+18, previewReady=WM_APP+19, sizeDifferent=WM_APP+20;
 using NThumbnail::Bytes;
 using NThumbnail::kMaxBytes;
 
@@ -84,7 +84,7 @@ struct Job: Inspection {
   std::atomic<bool> stop{false};
   int side=0;
   Picture pictures[2]; // Owned by the window thread.
-  bool closing=false, passwordCancelled=false;
+  bool closing=false, sizeReported=false, passwordCancelled=false;
   Picture pending;
   void Publish(unsigned index,Picture &picture) {
     // Synchronous handoff. Do not retain pointers to worker buffers in the UI.
@@ -243,15 +243,20 @@ Outcome Job::Run() {
   const bool mismatch=known && expected!=diskSize;
   const bool compare=readable && !changed && !mismatch;
   const bool capture=side && (!known || expected<=kMaxBytes);
-  if (side) LoadDisk();
-  if (stop) return Cancelled;
+  // Both thumbnails can be slow, and the incoming one can require a password.
+  // Report the verified size difference first, then recheck the target even
+  // when the user stops loading the previews.
+  const bool report=side && readable && !changed && mismatch;
+  if (report && !stop) SendMessageW(h,sizeDifferent,0,0);
+  if (side && !stop) LoadDisk();
+  if (stop && !report) return Cancelled;
 
   // Collect incoming image data from the same verified stream used for comparison.
   // A failed preview must not override a known size difference or byte result.
   bool valid=false, same=false, diskError=false;
   Picture picture;
   picture.status=capture ? Text(L"无法读取包内图片",L"Cannot read incoming image") : TooLarge();
-  if (compare || capture) {
+  if (!stop && (compare || capture)) {
     Stream *stream=new Stream;
     CMyComPtr<ISequentialOutStream> sink=stream;
     stream->file=compare?disk.handle:INVALID_HANDLE_VALUE;
@@ -276,6 +281,9 @@ Outcome Job::Run() {
   if (passwordCancelled) return Cancelled;
   if (!valid || diskError) return Unavailable;
   return same ? SameBytes : Different;
+}
+static const wchar_t *SizeDifference() {
+  return Text(L"文件内容不同（大小不同）",L"Different contents (different sizes)");
 }
 static wstring Description(const wchar_t *name,const FILETIME &ft,const UInt64 *size) {
   const wchar_t *slash=wcsrchr(name,L'\\');
@@ -331,6 +339,14 @@ static INT_PTR CALLBACK CompareProc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
     j->pictures[wp==IDC_COMPARE_MEMBER_IMAGE].Draw(*(DRAWITEMSTRUCT *)lp,j->side);
     return TRUE;
   }
+  if (msg==sizeDifferent) {
+    if (!j->stop) {
+      j->sizeReported=true;
+      SetDlgItemTextW(h,IDC_COMPARE_RESULT,SizeDifference());
+      SetDlgItemTextW(h,IDCANCEL,Text(L"取消预览",L"Cancel preview"));
+    }
+    return TRUE;
+  }
   if (msg==previewReady && wp<2) {
     Picture &picture=j->pictures[wp];
     picture=std::move(j->pending);
@@ -349,7 +365,7 @@ static INT_PTR CALLBACK CompareProc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
   }
   if (msg==finished) {
     if (j->thread.joinable()) j->thread.join();
-    const int status=j->stop?(int)Cancelled:(int)wp;
+    const int status=j->stop && !j->sizeReported ? (int)Cancelled : (int)wp;
     if (j->closing) { EndDialog(h,IDCANCEL); return TRUE; }
     if (j->side) for (unsigned i=0;i<2;i++) {
       Picture &picture=j->pictures[i];
@@ -364,7 +380,7 @@ static INT_PTR CALLBACK CompareProc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
     }
     SetDlgItemTextW(h,IDC_COMPARE_RESULT,
         status==SameBytes?Text(L"文件内容相同",L"Identical contents"):
-        status==Different?Text(L"文件内容不同",L"Different contents"):
+        status==Different?(j->sizeReported?SizeDifference():Text(L"文件内容不同",L"Different contents")):
         status==Cancelled?Text(L"已取消",L"Cancelled"):
         status==Changed?Text(L"无法比较，目标文件已变化",L"Cannot compare. The destination changed."):
         Text(L"无法比较，请检查文件占用、密码或压缩包完整性。",L"Cannot compare. Check file access, password and archive integrity."));
@@ -378,7 +394,8 @@ static INT_PTR CALLBACK CompareProc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
       if (msg==WM_CLOSE) j->closing=true;
       j->stop=true;
       EnableWindow(GetDlgItem(h,IDCANCEL),FALSE);
-      SetDlgItemTextW(h,IDC_COMPARE_RESULT,Text(L"正在取消...",L"Cancelling..."));
+      if (!j->sizeReported)
+        SetDlgItemTextW(h,IDC_COMPARE_RESULT,Text(L"正在取消...",L"Cancelling..."));
     }
     return TRUE;
   }

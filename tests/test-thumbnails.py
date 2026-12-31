@@ -79,6 +79,61 @@ def prompt(action, password):
     wait(lambda:not user.IsWindow(dialog))
     time.sleep(.22)
 
+def tip(panel,row,restart=False):
+    # Only the verified preview-engine build answers this test message.
+    assert send(panel,0x8000+821,row,int(restart))
+    text=label(panel)
+    assert text.startswith('Sample')
+    return text[6:].strip()
+
+def check_tips(lang):
+    global proc
+    english=lang=='en'
+    path=OUT/(lang+'-tips.zip')
+    def chunk(kind,data):
+        return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data))
+    # Valid one-bit grayscale PNG just above 64 million pixels.
+    dimensions=(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',8001,8000,1,0,0,0,0))+
+                chunk(b'IDAT',zlib.compress(bytes(1002*8000)))+chunk(b'IEND',b''))
+    with zipfile.ZipFile(path,'w',zipfile.ZIP_DEFLATED) as z:
+        z.write(OUT/'0.bmp','0.bmp')
+        z.writestr('1.bmp',bytes((32<<20)+1))
+        z.writestr('2.png',dimensions)
+        z.writestr('3.bmp',b'unrecognized')
+        z.writestr('4.bmp',b'')
+        z.writestr('5.txt',b'ordinary file')
+    with profile_key() as key:
+        winreg.SetValueEx(key,'Lang',0,winreg.REG_SZ,lang)
+    isolation.verify()
+    proc=subprocess.Popen([APP/'NSFW-Zip.exe',path],cwd=OUT)
+    main=None
+    try:
+        main=wait(lambda:next((w for w in windows(proc.pid) if str(path) in label(w)),None))
+        panel=user.GetParent(wait(lambda:ctl(main,6383)))
+        view=ctl(panel,'SysListView32')
+        send(main,273,700,None)
+        assert send(view,0x1037,0,None)&0x400  # LVS_EX_INFOTIP
+        start=send(view,0x1004,0,None)-6
+        assert start in (0,1)
+        assert ('Loading' if english else '正在加载') in tip(panel,start,True)
+        wait(lambda:capture(view)[0]>400 and ('Failed' if english else '加载失败') in tip(panel,start+4))
+        reasons=[tip(panel,start+i) for i in range(6)]
+        assert not reasons[0] and not reasons[5],reasons
+        expected=['32 MiB','dimensions','unsupported','Failed'] if english else ['32 MiB','尺寸','不支持','加载失败']
+        assert all(x in y for x,y in zip(expected,reasons[1:5])),reasons
+        send(main,273,703,None)
+        assert not send(view,0x1037,0,None)&0x400 and not tip(panel,start+1)
+        send(main,273,700,None)
+        assert tip(panel,start+1)==reasons[1]
+        assert not (config/'Passwords.dat').exists()
+    finally:
+        if main:user.PostMessageW(main,16,0,0)
+        try:proc.wait(4)
+        except subprocess.TimeoutExpired:proc.kill();proc.wait()
+        isolation.verify()
+    assert proc.returncode==0
+    print('PASS thumbnail infotips',lang,flush=True)
+
 def oriented_tiff():
     # One RGB strip, 96 by 32, EXIF orientation 6 (clockwise 90 degrees).
     offset=8+2+11*12+4
@@ -192,6 +247,7 @@ def exercise(name, args):
                 wait(dismiss_error)
                 assert max(capture(view))<100 and ctl(main,6384)
             if name=='double-click.zip':
+                assert '解锁缩略图' in tip(panel,0)
                 send(main,273,743,None)
                 query=get(panel,6440)
                 assert query and send(query,12,0,c.c_wchar_p('1.bmp'))
@@ -212,6 +268,7 @@ def exercise(name, args):
             capture(panel,name+'-panel.bmp')
         wait(lambda:min(capture(view))>400)
         assert not ctl(main,6384)
+        if name=='double-click.zip':assert not tip(panel,0)
         if name=='orientation.zip':
             assert capture(view,orientation=True)
             print('PASS TIFF orientation 6',flush=True)
@@ -262,10 +319,11 @@ def exercise(name, args):
     assert proc.returncode==0
 
 if len(sys.argv)>1:
-    # Disposable build replaces only the external application handoff.
+    # Disposable build intercepts the external handoff and probes list infotips.
     isolation.preview_engine(sys.argv[1])
     shutil.copy2(sys.argv[1],APP/'NSFW-Zip.exe')
     exercise('double-click.zip',['-p','-mem=AES256'])
+    for lang in ('zh-cn','en'):check_tips(lang)
     sys.exit(0)
 
 def adjacent():

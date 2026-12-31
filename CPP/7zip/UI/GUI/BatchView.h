@@ -4,7 +4,8 @@
 
 class CProgressSync;
 namespace NBatch {
-UString Leader(const UString &path);
+void GroupContinuations(const UStringVector &paths,CBoolVector &grouped);
+UString ContinuationHint(const UString &path);
 class Task;
 class Board {
   struct State;

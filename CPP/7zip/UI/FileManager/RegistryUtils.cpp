@@ -9,6 +9,7 @@
 #include "../../../Windows/Registry.h"
 
 #include "RegistryUtils.h"
+#include "PageSettings.h"
 
 using namespace NWindows;
 using namespace NRegistry;
@@ -68,13 +69,6 @@ void ReadRegDiff(UString &path) { ReadCuString(kCU_FMPath, kDiff, path); }
 
 void ReadReg_VerCtrlPath(UString &path) { ReadCuString(kCU_FMPath, kVerCtrlPath, path); }
 
-static void Save7ZipOption(LPCTSTR value, bool enabled)
-{
-  CKey key;
-  key.Create(HKEY_CURRENT_USER, kCUBasePath);
-  key.SetValue(value, enabled);
-}
-
 static void SaveOption(LPCTSTR value, bool enabled)
 {
   CKey key;
@@ -120,17 +114,16 @@ static bool ReadLmOption(LPCTSTR value, bool defaultValue)
 }
 */
 
-void CFmSettings::Save() const
+void CFmSettings::Queue(NDesk::PageSettings &page) const
 {
-  SaveOption(kShowDots, ShowDots);
-  SaveOption(kShowRealFileIcons, ShowRealFileIcons);
-  SaveOption(kFullRow, FullRow);
-  SaveOption(kShowGrid, ShowGrid);
-  SaveOption(kSingleClick, SingleClick);
-  SaveOption(kAlternativeSelection, AlternativeSelection);
-  // SaveOption(kUnderline, Underline);
+  page.Set(kShowDots,ShowDots,NDesk::PageSettings::FM);
+  page.Set(kShowRealFileIcons,ShowRealFileIcons,NDesk::PageSettings::FM);
+  page.Set(kFullRow,FullRow,NDesk::PageSettings::FM);
+  page.Set(kShowGrid,ShowGrid,NDesk::PageSettings::FM);
+  page.Set(kSingleClick,SingleClick,NDesk::PageSettings::FM);
+  page.Set(kAlternativeSelection,AlternativeSelection,NDesk::PageSettings::FM);
 
-  SaveOption(kShowSystemMenu, ShowSystemMenu);
+  page.Set(kShowSystemMenu,ShowSystemMenu,NDesk::PageSettings::FM);
 }
 
 void CFmSettings::Load()
@@ -169,10 +162,8 @@ void CFmSettings::Load()
 // void SaveLockMemoryAdd(bool enable) { SaveLmOption(kLockMemoryAdd, enable); }
 // bool ReadLockMemoryAdd() { return ReadLmOption(kLockMemoryAdd, true); }
 
-void SaveLockMemoryEnable(bool enable) { Save7ZipOption(kLargePages, enable); }
 bool ReadLockMemoryEnable() { return Read7ZipOption(kLargePages, false); }
 bool ReadCleanMetadata() { return Read7ZipOption(TEXT("CleanMetadata"), true); }
-void SaveCleanMetadata(bool enabled) { Save7ZipOption(TEXT("CleanMetadata"), enabled); }
 
 static CSysString GetFlatViewName(UInt32 panelIndex)
 {

@@ -215,6 +215,17 @@ UInt32 ChooseCP(HWND owner,UInt32 current,const AStringVector *names,UInt32 auto
   return result;
 }
 
+// Bind on the thread that invokes both the password dialog and NZCodePage.
+// Archive opening and standalone GUI jobs retain their own existing defaults.
+static thread_local PasswordContext *panelPassword=NULL;
+PasswordScope::PasswordScope(PasswordContext &context): previous(panelPassword) {
+  panelPassword=context.path.IsEmpty()?NULL:&context;
+}
+PasswordScope::~PasswordScope() { panelPassword=previous; }
+const UString &PasswordArchive() { return panelPassword?panelPassword->path:archive; }
+bool PasswordIsZip() { return panelPassword?ZipPath(panelPassword->path):zip; }
+UInt32 &PasswordCodePage() { return panelPassword?panelPassword->cp:passwordCP; }
+
 // A background archive must never run the interactive detection dialog
 // or change the active panel's encoding samples.
 static thread_local bool thumbnailReader=false;
@@ -232,7 +243,10 @@ extern "C" __declspec(dllexport) UINT WINAPI NZCodePage(const char *const *names
     const UINT cp=names?thumbnailNames:thumbnailPasswords;
     return cp==1?GetACP():cp;
   }
-  if (!names) return passwordCP==1?GetACP():passwordCP;
+  if (!names) {
+    const UInt32 cp=PasswordCodePage();
+    return cp==1?GetACP():cp;
+  }
   samples.clear();
   size_t bytes=0;
   for (unsigned i=0;i<count && bytes<256*1024;++i) {

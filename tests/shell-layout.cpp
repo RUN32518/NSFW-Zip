@@ -111,6 +111,8 @@ static int CheckPreview(IContextMenu *context, HMENU menu, const MENUITEMINFOW &
 
 int wmain(int argc,wchar_t **argv) {
   CHECK(argc>=3);
+  const bool pause=argc==5 && !wcscmp(argv[4],L"--wait-before-invoke");
+  if (pause) --argc;
   const std::wstring module(argv[1]);
   const auto slash = module.rfind(L'\\');
   CHECK(slash != std::wstring::npos && module.substr(slash+1) == L"NSFW-ZipShell.dll");
@@ -216,6 +218,7 @@ int wmain(int argc,wchar_t **argv) {
     CMINVOKECOMMANDINFO cmd={sizeof(cmd)};
     cmd.lpVerb=MAKEINTRESOURCEA(action);
     cmd.nShow=SW_SHOWNORMAL;
+    if (pause) { wprintf(L"READY\n"); fflush(stdout); CHECK(getchar()=='1'); }
     CHECK(SUCCEEDED(context->InvokeCommand(&cmd)));
   }
   DestroyMenu(menu);

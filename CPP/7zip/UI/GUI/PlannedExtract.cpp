@@ -4,6 +4,7 @@
 #pragma warning(push, 3)
 #include <shlwapi.h>
 #include <algorithm>
+#include <deque>
 #include <map>
 #include <set>
 #include <vector>
@@ -161,9 +162,11 @@ static wstring BaseName(const wstring &source, const CArchiveLink &link) {
 struct Disk {
   bool exists = false, dir = false;
   Info info;
-  explicit Disk(const wstring &path) {
+  explicit Disk(const wstring &path, bool missingBase=false) {
     if (path.size() >= MAX_PATH)
       Fail(Text(L"目标路径过长", L"Output path too long"),path);
+    // Only the read-only estimate may skip descendants of an absent base.
+    if (missingBase) return;
     WIN32_FILE_ATTRIBUTE_DATA data;
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) {
       DWORD err = GetLastError();
@@ -182,6 +185,7 @@ struct Disk {
 
 // Pin ancestors against rename while writing. No recursive removal, even on failure.
 struct Guard {
+  bool missingBase = false;
   vector<HANDLE> handles;
   vector<wstring> created;
   void Release() {
@@ -222,6 +226,7 @@ struct Guard {
       if (!Valid(path.substr(i,end-i))) Fail(Text(L"无效目录",L"Invalid directory"),part);
       const Disk disk(part);
       if (readOnly) {
+        if (!disk.exists) missingBase=true;
         if (disk.exists && !disk.dir) Fail(Text(L"目标目录已被文件占用",L"Output directory occupied by a file"),part);
       } else if (!disk.exists) {
         if (!CreateDirectoryW(part.c_str(),NULL)) SystemError(part);
@@ -263,6 +268,23 @@ struct Stage {
     RemoveDirectoryW(path.c_str());
   }
 };
+// Compare the file the user saw with the one opened for replacement. A
+// different file can have exactly the same length and modification time.
+struct FileId {
+  DWORD volume = 0, high = 0, low = 0;
+  bool Read(HANDLE h, const Info &info) {
+    BY_HANDLE_FILE_INFORMATION f;
+    if (!GetFileInformationByHandle(h,&f) ||
+        (f.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) ||
+        ((UInt64(f.nFileSizeHigh)<<32) | f.nFileSizeLow) != info.size ||
+        CompareFileTime(&f.ftLastWriteTime,&info.time)) return false;
+    volume=f.dwVolumeSerialNumber;
+    high=f.nFileIndexHigh;
+    low=f.nFileIndexLow;
+    return high || low;
+  }
+};
+
 struct Entry {
   UInt32 index;
   bool dir;
@@ -272,6 +294,69 @@ struct Entry {
   wstring output;
   bool overwrite = false;
   Info previous;
+  FileId id;
+};
+
+// Only confirmed overwrites need undo information. Keep both handles pinned
+// until the last write. Never replace a path that appeared during recovery.
+struct Replacement {
+  const Entry &entry;
+  UString &name;
+  const UString savedName;
+  const wstring staged, backup;
+  HANDLE original=INVALID_HANDLE_VALUE, incoming=INVALID_HANDLE_VALUE;
+  bool saved=false, installed=false;
+  typedef BOOL (WINAPI *SetInfo)(HANDLE,int,void *,DWORD);
+  const SetInfo set=Z7_GET_PROC_ADDRESS(SetInfo,GetModuleHandleW(L"kernel32.dll"),"SetFileInformationByHandle");
+
+  Replacement(const Entry &e,Stage &stage): entry(e),name(stage.names[e.index]),savedName(name),staged(stage.File(e.index)),
+      backup(Join(stage.path,L"old-"+std::to_wstring(e.index))) {}
+  Replacement(const Replacement &)=delete;
+  ~Replacement() {
+    if (incoming!=INVALID_HANDLE_VALUE) CloseHandle(incoming);
+    if (original!=INVALID_HANDLE_VALUE) CloseHandle(original);
+  }
+  bool Rename(HANDLE h,const wstring &path) const {
+    // FILE_RENAME_INFO is not declared with the upstream Windows 2000 PCH.
+    struct { DWORD flags; HANDLE root; DWORD bytes; wchar_t name[MAX_PATH]; } info={};
+    if (path.size()>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return false; }
+    info.bytes=(DWORD)(path.size()*sizeof(wchar_t));
+    memcpy(info.name,path.c_str(),info.bytes);
+    return set(h,3,&info,sizeof(info))!=FALSE; // FileRenameInfo, no replace
+  }
+  void Install() {
+    if (!set) Fail(Text(L"系统不支持安全覆盖",L"Safe replacement unavailable"),entry.output);
+    original=CreateFileW(entry.output.c_str(),DELETE|FILE_READ_ATTRIBUTES,FILE_SHARE_READ,
+        NULL,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,NULL);
+    if (original==INVALID_HANDLE_VALUE) SystemError(entry.output);
+    FileId now;
+    if (!now.Read(original,entry.previous) || now.volume!=entry.id.volume ||
+        now.high!=entry.id.high || now.low!=entry.id.low)
+      Fail(Text(L"目标已变化，停止写入",L"Destination changed. Stopped writing."),entry.output);
+    if (GetFileAttributesW(entry.output.c_str()) & FILE_ATTRIBUTE_READONLY)
+      Fail(Text(L"目标文件为只读",L"Destination is read-only"),entry.output);
+    incoming=CreateFileW(staged.c_str(),DELETE,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,NULL);
+    if (incoming==INVALID_HANDLE_VALUE || !Rename(original,backup)) SystemError(entry.output);
+    saved=true;
+    if (!Rename(incoming,entry.output)) SystemError(entry.output);
+    installed=true;
+    name.Empty();
+  }
+  bool Restore() {
+    if (!saved) return false;
+    if (installed) {
+      if (!Rename(incoming,staged)) return false;
+      installed=false;
+      name=savedName;
+    }
+    if (!Rename(original,entry.output)) return false;
+    saved=false;
+    return true;
+  }
+  bool Discard() {
+    BOOL remove=TRUE;
+    return set(original,4,&remove,sizeof(remove))!=FALSE; // FileDispositionInfo
+  }
 };
 struct Folder {
   std::map<wstring, size_t, Natural> children;
@@ -294,6 +379,8 @@ struct Planner {
   CompareSource *compare = NULL;
   const Stage *staged = NULL;
   CProgressDialog *progress;
+  const PreviewModel *preview = NULL;
+  bool missingBase = false;
   Names conflicts, numbered;
   Planner(const CExtractOptions &o, const Names &s, CProgressDialog *p): opt(o), sources(s), tree(1), progress(p) {}
 
@@ -302,14 +389,21 @@ struct Planner {
   wstring Resolve(const wstring &parent, wstring name, Names &reserved,
       bool &replace, Entry *file = nullptr, bool isRoot = false) {
     const bool dir = !file;
+    if (preview) preview->CheckStop();
     if (!Valid(name)) Fail(Text(L"无效目标名称", L"Invalid destination name"),name);
     for (;;) {
       const wstring path = Join(parent,name);
       if (sources.count(path)) Fail(Text(L"目标与源压缩包重合", L"Destination is a source archive"),path);
-      Disk d(path);
+      Disk d(path,missingBase);
       if (!d.exists) return path;
       if (!progress) { conflicts.insert(path); return path; }
       const bool mismatch = dir != d.dir;
+      FileId id;
+      if (file && !mismatch) {
+        HANDLE h=CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+            NULL,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,NULL);
+        if (h!=INVALID_HANDLE_VALUE) { id.Read(h,d.info); CloseHandle(h); }
+      }
       const unsigned kind = (dir ? 1u : 0u) + (mismatch ? 2u : 0u);
       Conflict c;
       c.folder = dir;
@@ -345,7 +439,7 @@ struct Planner {
       if (c.choice == Skip) { skipped = true; return L""; }
       if (c.choice == Replace && !mismatch) {
         replace = true;
-        if (file) file->previous = d.info;
+        if (file) { file->previous=d.info; file->id=id; }
         return path;
       }
       if (c.choice == Auto) {
@@ -371,6 +465,7 @@ struct Planner {
   void Build(vector<Entry> &entries, const wstring &base, const wstring &stem) {
     size_t fileCount = 0;
     for (Entry &e: entries) {
+      if (preview) preview->CheckStop();
       if (e.parts.empty()) continue;
       size_t at = 0;
       for (size_t j = 0; j < e.parts.size() - (e.dir ? 0 : 1); ++j) {
@@ -406,9 +501,11 @@ struct Planner {
     order.push_back(root);
     vector<Entry *> flat;
     for (size_t pos = 0; pos < order.size(); ++pos) {
+      if (preview) preview->CheckStop();
       Folder &f = tree[order[pos]];
       for (auto &pair : f.children) order.push_back(pair.second);
-      std::stable_sort(f.files.begin(),f.files.end(),[](Entry *a, Entry *b) {
+      std::stable_sort(f.files.begin(),f.files.end(),[this](Entry *a, Entry *b) {
+        if (preview) preview->CheckStop();
         return Natural()(a->parts.back(), b->parts.back());
       });
       if (flatten) flat.insert(flat.end(), f.files.begin(), f.files.end());
@@ -426,6 +523,7 @@ struct Planner {
       if (!flatten && !all)
         for (const auto &pair: f.children) reserved.insert(pair.first);
       auto allocate = [&](const wstring &raw, bool dir) {
+        if (preview) preview->CheckStop();
         if (assigned.insert(raw).second) return raw;
         size_t &counter = counters[raw];
         wstring leaf;
@@ -453,6 +551,7 @@ struct Planner {
         }
       }
       for (size_t i = 0; i < leaves.size(); ++i) {
+        if (preview) preview->CheckStop();
         Entry *e = f.files[i];
         e->output = Resolve(f.output, leaves[i], reserved, e->overwrite, e);
         if (!progress && leaves[i] != e->parts.back()) numbered.insert(e->output);
@@ -467,14 +566,15 @@ struct Planner {
     if (direct) tree[root].output.clear(); // base already exists
   }
 
-  void Commit(const vector<Entry> &entries, Stage &stage, IArchiveExtractCallback *progress) {
-    Guard pins;
+  void WriteOutputs(const vector<Entry> &entries, Stage &stage, IArchiveExtractCallback *progress,
+      Guard &pins, std::deque<Replacement> &replacements, size_t &dirs) {
     for (size_t index : order) {
       const Folder &f = tree[index];
       if (f.output.empty()) continue;
       Check(progress->SetCompleted(NULL));
       if (!f.merge) {
         if (!CreateDirectoryW(f.output.c_str(),NULL)) SystemError(f.output);
+        ++dirs;
       }
       pins.Pin(f.output);
     }
@@ -486,10 +586,69 @@ struct Planner {
           (now.exists && (e.previous.size != now.info.size ||
               CompareFileTime(&e.previous.time,&now.info.time) != 0)))
         Fail(Text(L"目标已变化，停止写入", L"Destination changed. Stopped writing."),e.output);
-      if (!MoveFileExW(stage.File(e.index).c_str(),e.output.c_str(),
-          e.overwrite ? MOVEFILE_REPLACE_EXISTING : 0)) SystemError(e.output);
-      stage.names[e.index].Empty();
+      if (e.overwrite) {
+        replacements.emplace_back(e,stage);
+        replacements.back().Install();
+      } else {
+        if (!MoveFileExW(stage.File(e.index).c_str(),e.output.c_str(),0)) SystemError(e.output);
+        stage.names[e.index].Empty();
+      }
     }
+  }
+
+  void Commit(const vector<Entry> &entries, Stage &stage, IArchiveExtractCallback *progress,
+      UString &partialFolder) {
+    Guard pins;
+    std::deque<Replacement> replacements;
+    size_t dirs=0;
+    wstring reason;
+    try {
+      WriteOutputs(entries,stage,progress,pins,replacements,dirs);
+    } catch (wstring &s) {
+      reason.swap(s);
+    } catch (...) {
+      // Preserve cancellation and the original HRESULT.
+      for (auto &r:replacements) r.Restore();
+      throw;
+    }
+    size_t restored=0, kept=0;
+    const bool failed=!reason.empty();
+    for (auto &r:replacements) {
+      if (failed) {
+        if (r.Restore()) ++restored;
+      } else if (r.Discard()) r.saved=false;
+      if (r.saved) ++kept;
+    }
+    if (!failed && !kept) return;
+    for (const auto &r:replacements) {
+      if (r.saved) {
+        reason+=wstring(L"\n")+Text(L"原文件保留在  ",L"Original retained at  ")+r.backup+
+            L"\n"+Text(L"原路径  ",L"Original path  ")+r.entry.output;
+      }
+    }
+    // Count actual destinations after recovery, excluding filtered and skipped entries.
+    size_t total=0, done=0;
+    const Entry *first=NULL,*last=NULL;
+    for (const Entry &e:entries) {
+      if (e.output.empty()) continue;
+      ++total;
+      if (!stage.names[e.index].IsEmpty()) continue;
+      if (!done++) first=&e;
+      last=&e;
+    }
+    using std::to_wstring;
+    wstring report=!failed ? Text(L"文件已写入，未能清理原文件",L"Files written. Could not remove backups.") :
+        done ? Text(L"仅写入部分文件",L"Some files were written") :
+        Text(L"未写入文件",L"No files were written");
+    report+=L"  "+to_wstring(done)+L"/"+to_wstring(total);
+    if (dirs) report+=Text(L"    新建目录  ",L"    Folders created  ")+to_wstring(dirs);
+    if (restored) report+=Text(L"    已恢复原文件  ",L"    Originals restored  ")+to_wstring(restored);
+    if (kept) report+=Text(L"    保留备份  ",L"    Backups retained  ")+to_wstring(kept);
+    if (done || dirs) partialFolder=opt.ActualFolder;
+    report+=L"\n"+wstring(Text(L"输出目录  ",L"Output folder  "))+opt.ActualFolder.Ptr();
+    if (first) report+=L"\n"+wstring(Text(L"已写入  ",L"Written  "))+first->output;
+    if (last!=first) report+=L"\n"+wstring(Text(L"最后写入  ",L"Last written  "))+last->output;
+    throw report+L"\n"+reason;
   }
 };
 
@@ -548,7 +707,8 @@ static void Scan(const CArc &arc,const CExtractOptions &options,IFolderArchiveEx
   Check(arc.Archive->GetNumberOfItems(&count));
   for (UInt32 i = 0; i < count; ++i) {
     if (ui && (i & 255) == 0) Check(ui->SetCompleted(NULL));
-    stage.names.AddNew();
+    if (preview) preview->CheckStop();
+    else stage.names.AddNew();
     if (arc.Ask_Aux) {
       bool aux = false;
       Check(Archive_IsItem_Aux(arc.Archive,i,aux));
@@ -562,10 +722,10 @@ static void Scan(const CArc &arc,const CExtractOptions &options,IFolderArchiveEx
     if (preview) {
       std::replace(path.begin(),path.end(),L'/',L'\\');
       if (!path.empty() && path.back()==L'\\') path.pop_back();
-      preview->original.push_back({path,omit ? Text(L"过滤",L"filtered") : L"",item.IsDir});
+      preview->original.push_back({path,omit ? Text(L"过滤",L"filtered") : L"",item.IsDir,i});
     }
     if (omit) {
-      if (options.DeleteSource && !item.IsDir) {
+      if (!preview && options.DeleteSource && !item.IsDir) {
         RejectSpecial(arc.Archive,i,path);
         stage.names[i]=(std::to_wstring(i)+L".filtered").c_str();
         filtered.Add(i);
@@ -579,12 +739,14 @@ static void Scan(const CArc &arc,const CExtractOptions &options,IFolderArchiveEx
     e.parts.swap(parts);
     if (!e.dir) {
       Check(arc.GetItem_Size(i,e.info.size,e.info.known));
-      CArcTime time;
-      Check(arc.GetItem_MTime(i,time));
-      if (time.Def) e.info.time = time.FT;
       const wstring &leaf = e.parts.back();
-      const wstring ext = leaf.substr(Extension(leaf));
-      stage.names[i] = (std::to_wstring(i) + (ext.size() < 20 ? ext : L"")).c_str();
+      if (!preview) {
+        CArcTime time;
+        Check(arc.GetItem_MTime(i,time));
+        if (time.Def) e.info.time = time.FT;
+        const wstring ext = leaf.substr(Extension(leaf));
+        stage.names[i] = (std::to_wstring(i) + (ext.size() < 20 ? ext : L"")).c_str();
+      }
       if (options.CleanMetadata && leaf.compare(0,2,L"._") == 0) {
         if (preview) preview->original.back().note=Text(L"待确认",L"pending");
         probes.Add(i);
@@ -596,7 +758,15 @@ static void Scan(const CArc &arc,const CExtractOptions &options,IFolderArchiveEx
 }
 } // namespace
 
+// Private to one open preview. Publish a scan only after it finishes.
+struct PreviewIndex {
+  vector<Entry> entries;
+  bool clean, pending;
+};
+
 void PreviewModel::Build(const CArchiveLink &link,const UString &source,const PreviewOptions &p) {
+  target=(size_t)-1;
+  filtered=false;
   const CArc &arc=link.Arcs.Back();
   wstring base=p.base.Ptr();
   if (base.empty()) throw wstring(Text(L"请选择目标目录",L"Choose an output folder"));
@@ -625,14 +795,26 @@ void PreviewModel::Build(const CArchiveLink &link,const UString &source,const Pr
   CExtractOptions opt;
   opt.PlanMode=p.mode;
   opt.CleanMetadata=p.mode>=Rename && p.clean;
-  Stage stage;
-  vector<Entry> entries;
-  CRecordVector<UInt32> probes,filtered;
-  Scan(arc,opt,NULL,stage,entries,probes,filtered,this);
+  if (!index || index->clean!=opt.CleanMetadata) {
+    index.reset();
+    original.clear();
+    originalDirty=true;
+    auto scan=std::make_shared<PreviewIndex>();
+    Stage stage;
+    CRecordVector<UInt32> probes,filtered;
+    Scan(arc,opt,NULL,stage,scan->entries,probes,filtered,this);
+    scan->clean=opt.CleanMetadata;
+    scan->pending=!probes.IsEmpty();
+    index=scan;
+  }
+  auto &entries=index->entries;
+  for (auto &e:entries) e.output.clear();
   Names sources,dirs,files;
   FOR_VECTOR(i,*p.archives) sources.insert(Full((*p.archives)[i].Ptr()));
   FOR_VECTOR(i,link.VolumePaths) sources.insert(Full(link.VolumePaths[i].Ptr()));
   Planner plan(opt,sources,NULL);
+  plan.preview=this;
+  plan.missingBase=check.missingBase;
   if (p.mode!=Ordinary && !entries.empty()) {
     plan.Build(entries,base,stem);
     if (!opt.ActualFolder.IsEmpty()) destination=opt.ActualFolder.Ptr();
@@ -646,6 +828,7 @@ void PreviewModel::Build(const CArchiveLink &link,const UString &source,const Pr
       if (!Same(e.parts.front(),PathFindFileNameW(base.c_str())) || (!e.dir && e.parts.size()==1))
         eliminate=false;
     for (auto &e:entries) {
+      CheckStop();
       if (p.noPaths && e.dir) continue;
       wstring path=base;
       for (size_t j=p.noPaths?e.parts.size()-1:(eliminate?1:0);j<e.parts.size();++j) {
@@ -655,28 +838,72 @@ void PreviewModel::Build(const CArchiveLink &link,const UString &source,const Pr
       if (!e.dir) e.output=path;
     }
   }
-  size_t conflicts=0,unknown=0,numbered=0;
+  // Implicit folders have no archive item number. Follow the same planner
+  // nodes as extraction, including renamed, collapsed and flattened parents.
+  wstring folderOutput;
+  if (!selected.folder.empty()) {
+    const auto parts=Parts(selected.folder,true);
+    if (p.mode==Ordinary) {
+      folderOutput=base;
+      if (!p.noPaths)
+        for (size_t j=eliminate?1:0;j<parts.size();++j) folderOutput=Join(folderOutput,parts[j]);
+    } else {
+      size_t at=0;
+      for (const auto &part:parts) {
+        const auto &children=plan.tree[at].children;
+        const auto it=children.find(part);
+        if (it==children.end()) { filtered=true; break; }
+        at=it->second;
+      }
+      if (!filtered) {
+        folderOutput=plan.tree[at].output;
+        if (folderOutput.empty()) folderOutput=destination;
+      }
+    }
+  } else if (selected.Active()) filtered=true;
+  size_t conflicts=0,unknown=0,numbered=0,rows=0;
   UInt64 bytes=0;
   auto add=[&](const wstring &path,bool dir,bool pending) {
+    CheckStop();
     wstring note;
     auto mark=[&](const wchar_t *tag) { if (!note.empty()) note+=L" · "; note+=tag; };
     if (pending) mark(Text(L"待确认",L"pending"));
     if (plan.numbered.count(path)) { ++numbered; mark(Text(L"自动编号",L"numbered")); }
-    if (plan.conflicts.count(path) || (p.mode==Ordinary && Disk(path).exists)) {
+    if (plan.conflicts.count(path) || (p.mode==Ordinary && Disk(path,check.missingBase).exists)) {
       mark(Text(L"磁盘冲突",L"disk conflict")); ++conflicts;
     }
     if (!dir && (!files.insert(path).second || dirs.count(path))) mark(Text(L"包内重名",L"duplicate"));
     const size_t offset=base.size()+(base.back()==L'\\'?0:1);
-    output.push_back({path.substr(offset),note,dir});
+    // A new base often changes only the absolute destination. Still check
+    // every disk conflict before reusing the displayed relative paths.
+    if (rows==output.size()) {
+      outputDirty=true;
+      output.push_back({path.substr(offset),note,dir});
+    } else {
+      auto &line=output[rows];
+      if (line.dir!=dir || line.note!=note || path.compare(offset,wstring::npos,line.path)!=0) {
+        outputDirty=true;
+        line={path.substr(offset),note,dir};
+      }
+    }
+    ++rows;
   };
-  for (const auto &dir:dirs) add(dir,true,false);
+  for (const auto &dir:dirs) {
+    if (!folderOutput.empty() && Same(dir,folderOutput)) target=rows;
+    add(dir,true,false);
+  }
   size_t count=0,omitted=0;
   for (const auto &e:entries) if (!e.output.empty()) {
+    if (e.index==selected.file) {
+      filtered=false;
+      target=rows;
+    }
     add(e.output,false,e.probed);
     ++count;
     if (!e.info.known || e.info.size>~UInt64(0)-bytes) ++unknown;
     else bytes+=e.info.size;
   }
+  if (rows!=output.size()) { outputDirty=true; output.resize(rows); }
   for (const auto &line:original) if (line.note==Text(L"过滤",L"filtered")) ++omitted;
   using std::to_wstring;
   summary=to_wstring(count)+Text(L" 个文件，",L" files, ")+to_wstring(dirs.size())+
@@ -685,7 +912,7 @@ void PreviewModel::Build(const CArchiveLink &link,const UString &source,const Pr
   summary+=Text(L"    过滤 ",L"    Filtered ")+to_wstring(omitted)+Text(L"    编号 ",L"    Numbered ")+to_wstring(numbered)
       +Text(L"    冲突 ",L"    Conflicts ")+to_wstring(conflicts);
   if (entries.empty()) summary+=Text(L"\r\n没有有效内容",L"\r\nNo valid content");
-  else if (!probes.IsEmpty()) summary+=Text(L"\r\n待确认项暂按保留估算，实际结构可能变化。",L"\r\nPending items included. Layout may change.");
+  else if (index->pending) summary+=Text(L"\r\n待确认项暂按保留估算，实际结构可能变化。",L"\r\nPending items included. Layout may change.");
   else if (conflicts) summary+=Text(L"\r\n冲突暂按原名展示，解压时重新检查。",L"\r\nNames shown before conflict resolution. Rechecked on extraction.");
 }
 
@@ -705,7 +932,8 @@ try {
 
 HRESULT ExtractPlanned(const CArchiveLink &link, const UString &src,
     const UStringVector &sources, const CExtractOptions &options, UInt64 packSize,
-    IFolderArchiveExtractCallback *ui, CArchiveExtractCallback *ecs, UString &error, CProgressDialog &progress)
+    IFolderArchiveExtractCallback *ui, CArchiveExtractCallback *ecs, UString &error, CProgressDialog &progress,
+    UString &partialFolder)
 try {
   const CArc &arc = link.Arcs.Back();
   const wstring source = Full(src.Ptr());
@@ -737,7 +965,7 @@ try {
     if (!e.output.empty() && !e.probed) output.Add(e.index);
   if (!output.IsEmpty() && stage.path.empty()) stage.Create(base);
   Decode(arc,stage,output,options,packSize,ui,ecs);
-  plan.Commit(entries,stage,ecs);
+  plan.Commit(entries,stage,ecs,partialFolder);
   ancestors.created.clear();
   ecs->ConflictSkipped=plan.skipped;
   if (plan.skipped)

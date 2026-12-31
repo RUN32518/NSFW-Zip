@@ -464,8 +464,10 @@ extern DWORD g_Num_SetItemText;
 extern UInt32 g_NumMessages;
 */
 
-HRESULT CPanel::RefreshListCtrl(const CSelectedState &state, bool replacingArchive)
+HRESULT CPanel::RefreshListCtrl(const CSelectedState &state, bool replacingArchive,
+    const CAgentFolder *restoreSearch, bool preparedSearch)
 {
+  ClearArchiveNotice();
   StopThumbnails();
   m_DropHighlighted_SelectionIndex = -1;
   m_DropHighlighted_SubFolderName.Empty();
@@ -542,8 +544,7 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state, bool replacingArchi
   _isDirVector.Clear();
   // DWORD tickCount1 = GetTickCount();
   IFolderFolder *folder = _folder;
-  RINOK(_folder->LoadItems())
-  if (_search.query) FilterSearch();
+  RINOK(_search.query ? LoadSearchItems(preparedSearch) : _folder->LoadItems())
   // DWORD tickCount2 = GetTickCount();
   // OutputDebugString(TEXT("Start Dir\n"));
   RINOK(InitColumns())
@@ -697,7 +698,14 @@ HRESULT CPanel::RefreshListCtrl(const CSelectedState &state, bool replacingArchi
   
     bool selected = false;
 
-    if (state.SelectedNames.Size() > 1
+    if (restoreSearch)
+    {
+      const UInt64 key = SearchItemKey(*restoreSearch, i);
+      if (key == _search.focused)
+        cursorIndex = listViewItemCount;
+      selected = _search.selected.FindInSorted(key) != -1;
+    }
+    else if (state.SelectedNames.Size() > 1
         || (state.SelectedNames.Size() == 1 && selectedName == name)
         || (state.FocusedName_Defined && focusedNamePure == name)
         || (needCheckSlash && NWindows::NFile::NName::FindSepar(name) >= 0))

@@ -44,6 +44,7 @@ extern bool g_IsNT;
 
 static const UINT_PTR kTimerID = 1;
 static const UINT kTimerElapse = 1000;
+static const UINT_PTR kArchiveNoticeTimer = 6445;
 
 static DWORD kStyles[4] = { LVS_ICON, LVS_SMALLICON, LVS_LIST, LVS_REPORT };
 
@@ -120,6 +121,27 @@ HRESULT CPanel::Create(HWND mainWindow, HWND parentWindow, UINT id,
 
 // extern UInt32 g_NumMessages;
 
+void CPanel::ShowArchiveNotice(const wchar_t *text)
+{
+  // Simple mode keeps the normal selection and search fields updating underneath.
+  if (!_statusBar.SetText(0xff, text, SBT_NOBORDERS) ||
+      !::SetTimer(*this, kArchiveNoticeTimer, 2000, NULL))
+  {
+    ClearArchiveNotice();
+    return;
+  }
+  _archiveNoticeVisible = true;
+  _statusBar.Simple(true);
+}
+
+void CPanel::ClearArchiveNotice()
+{
+  if (!_archiveNoticeVisible) return;
+  ::KillTimer(*this, kArchiveNoticeTimer);
+  _archiveNoticeVisible = false;
+  _statusBar.Simple(false);
+}
+
 LRESULT CPanel::OnMessage(UINT message, WPARAM wParam, LPARAM lParam)
 {
   // g_NumMessages++;
@@ -149,7 +171,8 @@ LRESULT CPanel::OnMessage(UINT message, WPARAM wParam, LPARAM lParam)
       if (lParam && DrawViewButton(*(const DRAWITEMSTRUCT *)lParam)) return TRUE;
       break;
     case WM_TIMER:
-      if (wParam==6440) { RefreshSearch(); return 0; }
+      if (wParam == kArchiveNoticeTimer) { ClearArchiveNotice(); return 0; }
+      if (wParam==6440) { RefreshSearch(true); return 0; }
       if (wParam==6381) { UpdateThumbnails(); return 0; }
       OnTimer();
       return 0;
@@ -588,8 +611,7 @@ bool CPanel::OnCreate(CREATESTRUCT * /* createStruct */)
   _statusBar.Create(WS_CHILD | WS_VISIBLE, L"Status", (*this), _statusBarID);
   // _statusBar2.Create(WS_CHILD | WS_VISIBLE, L"Status", (*this), _statusBarID + 1);
 
-  const int sizes[] = {220, 320, 420, -1};
-  _statusBar.SetParts(4, sizes);
+  SetStatusParts();
   CreateViewButtons();
   // _statusBar2.SetParts(5, sizes);
 
@@ -605,6 +627,13 @@ bool CPanel::OnCreate(CREATESTRUCT * /* createStruct */)
   RefreshListCtrl();
   
   return true;
+}
+
+void CPanel::SetStatusParts(int firstWidth)
+{
+  firstWidth = MyMax(220, firstWidth);
+  const int sizes[] = {firstWidth, firstWidth + 100, firstWidth + 200, -1};
+  _statusBar.SetParts(4, sizes);
 }
 
 void CPanel::OnDestroy()
@@ -652,6 +681,7 @@ void CPanel::ChangeWindowSize(int xSize, int ySize)
   const int bar=LayoutSearch(xSize,kHeaderSize,kStatusBarSize);
   _listView.Move(0,kHeaderSize+bar,xSize,MyMax(0,yListViewSize-bar));
   LayoutViewButtons(xSize,kHeaderSize+yListViewSize,kStatusBarSize);
+  if (_search.query) UpdateSearchStatus();
   // _statusBar2.MoveWindow(0, kHeaderSize + yListViewSize + kStatusBarSize, xSize, kStatusBar2Size);
   // _statusBar.MoveWindow(0, 100, xSize, kStatusBarSize);
   // _statusBar2.MoveWindow(0, 200, xSize, kStatusBar2Size);

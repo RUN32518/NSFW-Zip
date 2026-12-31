@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <set>
 #include <mutex>
 #include <memory>
 #include <condition_variable>
@@ -14,6 +15,7 @@
 #include "../FileManager/Desktop.h"
 #include "../FileManager/ProgressDialog2.h"
 #include "../FileManager/PasswordDialog.h"
+#include "../Common/VolumeName.h"
 #include "BatchView.h"
 
 namespace NBatch {
@@ -50,19 +52,17 @@ static bool Directory(const wstring &path) {
 static bool Problem(Status status) {
   return status==Failed || status==Skipped || status==Kept;
 }
-static wstring Key(const UString &path) {
-  wstring key(path.Ptr());
-  if (!key.empty()) CharLowerBuffW(&key[0],(DWORD)key.size());
-  return key;
+static const wchar_t *SourceFolderLabel() {
+  return Tr(L"打开源包所在文件夹",L"Open source folder");
 }
-static const wchar_t *Label(Status status) {
+static const wchar_t *Label(Status status,bool assigned=false) {
   switch (status) {
     case Running: return Tr(L"解压中",L"Extracting");
     case Done: return Tr(L"完成",L"Done");
-    case Failed: return Tr(L"失败",L"Failed");
-    case Skipped: return Tr(L"跳过",L"Skipped");
+    case Failed: return assigned?Tr(L"失败 · 已指定密码",L"Failed · Password set"):Tr(L"失败",L"Failed");
+    case Skipped: return assigned?Tr(L"跳过 · 已指定密码",L"Skipped · Password set"):Tr(L"跳过",L"Skipped");
     case Kept: return Tr(L"删除失败",L"Removal failed");
-    default: return Tr(L"等待",L"Waiting");
+    default: return assigned?Tr(L"等待 · 已指定密码",L"Waiting · Password set"):Tr(L"等待",L"Waiting");
   }
 }
 static const wchar_t *Removal(Status status) {
@@ -93,6 +93,13 @@ struct Board::State {
     const DWORD now=GetTickCount();
     if (!waits) elapsed+=now-tick;
     tick=now;
+  }
+  // Caller holds guard. Account for the preceding interval before changing
+  // the nested wait count shared by prompts, assignment and manual pause.
+  void ChangeWait(bool enter) {
+    Advance();
+    if (enter) ++waits;
+    else if (waits) --waits;
   }
   // UI snapshot
   deque<SamplePoint> samples;
@@ -133,8 +140,15 @@ struct Board::State {
     }
     return found;
   }
-  wstring Describe(const Row &r) const {
-    wstring text=r.path+L"\r\n"+Label(r.status);
+  // Query by original task index, including after the worker has finished.
+  // Only the on-screen list and details show assignment presence.
+  bool HasAssignment(unsigned i) {
+    if (!Assignable(rows[i])) return false;
+    lock_guard<mutex> l(guard);
+    return assignments.count(i)!=0;
+  }
+  wstring Describe(const Row &r,bool assigned=false) const {
+    wstring text=r.path+L"\r\n"+Label(r.status,assigned);
     if (remove) text+=wstring(L"  ")+Removal(r.status);
     if (!r.output.empty()) text+=wstring(L"\r\n")+Tr(L"目标  ",L"Output  ")+r.output;
     if (!r.reason.empty()) text+=L"\r\n"+r.reason;
@@ -143,21 +157,32 @@ struct Board::State {
 };
 Board::Board():s(new State) {}
 Board::~Board() { delete s; }
+void GroupContinuations(const UStringVector &paths,CBoolVector &grouped) {
+  set<wstring> names;
+  grouped.ClearAndReserve(paths.Size());
+  FOR_VECTOR(i,paths) {
+    bool matched=false;
+    for (const auto &leader:NVolume::FirstNames(paths[i].Ptr())) {
+      // Index selected paths only, lazily. A neighbour on disk is not a task.
+      if (names.empty()) {
+        FOR_VECTOR(j,paths) names.insert(NVolume::Lower(paths[j].Ptr()));
+      }
+      if (names.count(NVolume::Lower(leader))) { matched=true; break; }
+    }
+    grouped.AddInReserved(matched);
+  }
+}
 bool Board::Init(const UStringVector &paths,bool remove) {
   s->remove=remove;
   s->defaultCP=NDesk::passwordCP;
-  map<wstring,unsigned> names;
+  CBoolVector grouped;
+  GroupContinuations(paths,grouped);
   s->jobs.resize(paths.Size());
   unsigned count=0;
   FOR_VECTOR(i,paths) {
     Row &r=s->jobs[i];
     r.path=paths[i].Ptr();
-    const UString leader=Leader(paths[i]);
-    // Most batches have no continuation volumes and need no path index.
-    if (!leader.IsEmpty() && names.empty()) {
-      FOR_VECTOR(j,paths) names[Key(paths[j])]=j;
-    }
-    if (!leader.IsEmpty() && names.count(Key(leader))) r.status=Merged;
+    if (grouped[i]) r.status=Merged;
     else ++count;
   }
   return count>1;
@@ -189,7 +214,13 @@ void Board::Merge(unsigned i) {
 }
 void Board::Start(unsigned i,UInt64 start,UInt64 size) {
   unique_lock<mutex> l(s->guard);
-  s->assigned.wait(l,[this]{ return !s->assigning; });
+  // Opening the assignment dialog does not stop the running archive.
+  // Exclude only time the worker actually spends waiting here.
+  if (s->assigning) {
+    s->ChangeWait(true);
+    s->assigned.wait(l,[this]{ return !s->assigning; });
+    s->ChangeWait(false);
+  }
   s->active=(int)i;
   s->start=start;
   s->jobs[i].bytes=size;
@@ -238,9 +269,7 @@ Task::~Task() {
 }
 void Board::Wait(bool enter) {
   lock_guard<mutex> l(s->guard);
-  s->Advance();
-  if (enter) ++s->waits;
-  else if (s->waits) --s->waits;
+  s->ChangeWait(enter);
 }
 
 // Use active time only. The extraction engine reports compressed input bytes.
@@ -314,13 +343,13 @@ void Board::Attach(HWND parent,HWND anchor,int unit) {
   v.bar=add(BarId,PROGRESS_CLASSW,WS_VISIBLE|PBS_SMOOTH);
   v.current=add(CurrentId,L"STATIC",WS_VISIBLE|SS_CENTERIMAGE|SS_NOPREFIX|SS_PATHELLIPSIS);
   v.filter=add(FilterId,L"BUTTON",WS_TABSTOP|BS_AUTOCHECKBOX,
-      Tr(L"仅显示失败和跳过项",L"Show only failed and skipped tasks"));
+      Tr(L"仅显示异常任务",L"Show only tasks with issues"));
   SendMessageW(v.filter,BM_SETCHECK,v.problemsOnly?BST_CHECKED:BST_UNCHECKED,0);
   v.countLabel=add(CountId,L"STATIC",SS_RIGHT|SS_CENTERIMAGE|SS_NOPREFIX);
   v.list=add(ListId,WC_LISTVIEWW,LVS_REPORT|LVS_OWNERDATA|LVS_SHOWSELALWAYS|LVS_NOSORTHEADER|WS_BORDER|WS_TABSTOP);
   v.retry=add(RetryId,L"BUTTON",WS_TABSTOP,Tr(L"重试失败和跳过项",L"Retry failed / skipped"));
-  v.folder=add(FolderId,L"BUTTON",WS_TABSTOP,Tr(L"打开所在文件夹",L"Open folder"));
-  v.copy=add(CopyId,L"BUTTON",WS_TABSTOP,Tr(L"复制失败列表",L"Copy failures"));
+  v.folder=add(FolderId,L"BUTTON",WS_TABSTOP,SourceFolderLabel());
+  v.copy=add(CopyId,L"BUTTON",WS_TABSTOP,Tr(L"复制异常列表",L"Copy issue list"));
   ListView_SetExtendedListViewStyle(v.list,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
   LPCWSTR titles[]={Tr(L"文件名",L"Archive"),Tr(L"状态",L"Status"),Tr(L"大小",L"Size"),
       Tr(L"源文件",L"Source"),Tr(L"原因",L"Reason")};
@@ -352,7 +381,13 @@ void Board::State::Place() {
   MoveWindow(v.filter,x,y+2*u,w*3/5,u,TRUE);
   MoveWindow(v.countLabel,x+w*3/5,y+2*u,w-w*3/5,u,TRUE);
   MoveWindow(v.list,x,y+3*u+g,w,max(u,h-4*u-2*g),TRUE);
-  const int widths[]={w*28/100,u*4,u*3,v.remove?u*3:0};
+  // Size for both states up front so assigning or clearing doesn't move columns.
+  int statusWidth=u*4;
+  for (Status status:{Waiting,Failed,Skipped}) {
+    const int text=(int)SendMessageW(v.list,LVM_GETSTRINGWIDTHW,0,(LPARAM)Label(status,true));
+    statusWidth=max(statusWidth,text+u/2);
+  }
+  const int widths[]={w*28/100,statusWidth,u*3,v.remove?u*3:0};
   int left=w-GetSystemMetrics(SM_CXVSCROLL)-4;
   for (int i=0;i<4;++i) { ListView_SetColumnWidth(v.list,i,widths[i]); left-=widths[i]; }
   ListView_SetColumnWidth(v.list,4,max(4*u,left));
@@ -422,7 +457,7 @@ void Board::State::Update() {
   EnableWindow(copy,issues);
   EnableWindow(retry,finished && canRetry);
   const wstring shown=visible.empty() && problemsOnly?
-      Tr(L"暂无失败或跳过项",L"No failed or skipped tasks"):
+      Tr(L"暂无异常任务",L"No tasks with issues"):
       Tr(L"显示 ",L"Showing ")+to_wstring(visible.size())+L" / "+to_wstring(total);
   SetWindowTextW(countLabel,shown.c_str());
   bool reveal=false;
@@ -566,7 +601,7 @@ bool Board::ContextMenu(HWND control,LPARAM point) {
   auto add=[&](UINT cmd,LPCWSTR text,bool enabled) {
     AppendMenuW(menu,MF_STRING|(enabled?0:MF_GRAYED),cmd,text);
   };
-  add(SourceDirId,Tr(L"打开源文件所在文件夹",L"Open source folder"),one && Directory(Parent(one->path)));
+  add(SourceDirId,SourceFolderLabel(),one && Directory(Parent(one->path)));
   add(OutputDirId,Tr(L"打开解压后的文件夹",L"Open output folder"),
       one && Directory(one->singleFile?Parent(one->output):one->output));
   AppendMenuW(menu,MF_SEPARATOR,0,NULL);
@@ -640,17 +675,13 @@ bool Board::Notify(LPNMHDR h) {
   if (h->code==LVN_GETDISPINFOW) {
     LVITEMW &item=((NMLVDISPINFOW *)h)->item;
     if (!(item.mask&LVIF_TEXT) || item.iItem<0 || item.iItem>=(int)s->visible.size()) return false;
-    const Row &r=s->rows[s->visible[item.iItem]];
+    const unsigned index=s->visible[item.iItem];
+    const Row &r=s->rows[index];
     wchar_t bytes[64]={};
     const wchar_t *value=L"";
     switch (item.iSubItem) {
       case 0: value=PathFindFileNameW(r.path.c_str()); break;
-      case 1: {
-        lock_guard<mutex> l(s->guard);
-        value=r.status==Waiting && s->assignments.count(s->visible[item.iItem]) ?
-            Tr(L"已指定密码",L"Password set") : Label(r.status);
-        break;
-      }
+      case 1: value=Label(r.status,s->HasAssignment(index)); break;
       case 2: StrFormatByteSizeW((LONGLONG)r.bytes,bytes,64); value=bytes; break;
       case 3: if (s->remove) value=Removal(r.status); break;
       case 4: value=r.reason.c_str(); break;
@@ -666,7 +697,7 @@ bool Board::Notify(LPNMHDR h) {
   if (pos<0 || pos>=(int)s->visible.size()) return false;
   const int i=(int)s->visible[pos];
   if (i>=0 && i<(int)s->rows.size())
-    MessageBoxW(s->wnd,s->Describe(s->rows[i]).c_str(),Tr(L"任务详情",L"Task details"),MB_OK);
+    MessageBoxW(s->wnd,s->Describe(s->rows[i],s->HasAssignment(i)).c_str(),Tr(L"任务详情",L"Task details"),MB_OK);
   return true;
 }
 }

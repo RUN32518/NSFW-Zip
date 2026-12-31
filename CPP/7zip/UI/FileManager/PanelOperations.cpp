@@ -41,6 +41,7 @@ class CThreadFolderOperations: public CProgressThreadVirt
   HRESULT ProcessVirt() Z7_override;
 public:
   EFolderOpType OpType;
+  NDesk::PasswordContext passwordContext;
   UString Name;
   UInt32 Index;
   CRecordVector<UInt32> Indices;
@@ -55,6 +56,7 @@ public:
   
 HRESULT CThreadFolderOperations::ProcessVirt()
 {
+  NDesk::PasswordScope scope(passwordContext);
   NCOM::CComInitializer comInitializer;
   switch ((int)OpType)
   {
@@ -84,6 +86,7 @@ HRESULT CThreadFolderOperations::DoOperation(CPanel &panel, const UString &progr
   if (!panel._parentFolders.IsEmpty())
   {
     const CFolderLink &fl = panel._parentFolders.Back();
+    passwordContext = fl.GetPasswordContext();
     UpdateCallbackSpec->PasswordIsDefined = fl.UsePassword;
     UpdateCallbackSpec->Password = fl.Password;
   }

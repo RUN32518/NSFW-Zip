@@ -64,6 +64,7 @@ struct CExtractOptions: public CExtractOptionsBase
   NPlan::Mode PlanMode = NPlan::Ordinary;
   bool BesideSource = false;
   bool DeleteSource = false;
+  CBoolPair PermanentDelete;
   bool NamedFolder = false;
   mutable UString ActualFolder, ActualFile;
   mutable UString OutputBase;

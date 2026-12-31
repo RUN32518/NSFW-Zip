@@ -25,6 +25,7 @@ class CPanelCopyThread: public CProgressThreadVirt
   virtual void ProcessWasFinished_GuiVirt() Z7_override;
 public:
   const CCopyToOptions *options;
+  NDesk::PasswordContext passwordContext;
   const UStringVector *CopyFrom_Paths;
   CMyComPtr<IFolderOperations> FolderOperations;
   CRecordVector<UInt32> Indices;
@@ -63,6 +64,7 @@ void CPanelCopyThread::ProcessWasFinished_GuiVirt()
 
 HRESULT CPanelCopyThread::ProcessVirt()
 {
+  NDesk::PasswordScope scope(passwordContext);
   /*
   CMyComPtr<IFolderSetReplaceAltStreamCharsMode> iReplace;
   FolderOperations.QueryInterface(IID_IFolderSetReplaceAltStreamCharsMode, &iReplace);
@@ -308,6 +310,8 @@ HRESULT CPanel::CopyTo(CCopyToOptions &options,
   extracter.CopyFrom_Paths = filePaths;
   if (!filePaths)
   {
+    if (!_parentFolders.IsEmpty())
+      extracter.passwordContext = _parentFolders.Back().GetPasswordContext();
     extracter.Indices = indices;
     extracter.FolderOperations = _folderOperations;
   }
@@ -328,6 +332,8 @@ HRESULT CPanel::CopyTo(CCopyToOptions &options,
   {
     usePassword = extracter.ExtractCallbackSpec->PasswordIsDefined;
     password = extracter.ExtractCallbackSpec->Password;
+    if (usePassword && !filePaths && !_parentFolders.IsEmpty())
+      _parentFolders.Back().PasswordCP = extracter.passwordContext.cp;
   }
 
   extracter.ShowFinalResults(_window);
@@ -341,6 +347,7 @@ HRESULT CPanel::CopyTo(CCopyToOptions &options,
 
 struct CThreadUpdate
 {
+  NDesk::PasswordContext passwordContext;
   CMyComPtr<IFolderOperations> FolderOperations;
   UString FolderPrefix;
   UStringVector FileNames;
@@ -356,6 +363,7 @@ struct CThreadUpdate
     try
     {
       CProgressCloser closer(ProgressDialog);
+      NDesk::PasswordScope scope(passwordContext);
       Result = FolderOperations->CopyFrom(
         MoveMode,
         FolderPrefix,
@@ -407,6 +415,7 @@ HRESULT CPanel::CopyFrom(bool moveMode, const UString &folderPrefix, const UStri
     if (!_parentFolders.IsEmpty())
     {
       const CFolderLink &fl = _parentFolders.Back();
+      updater.passwordContext = fl.GetPasswordContext();
       updater.UpdateCallbackSpec->PasswordIsDefined = fl.UsePassword;
       updater.UpdateCallbackSpec->Password = fl.Password;
     }

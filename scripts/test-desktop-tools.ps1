@@ -68,6 +68,18 @@ try {
     if (!$src.Contains($entry)) { throw 'Transfer write changed' }
     $fault = '  if (!wcscmp(f.name,L"ThumbnailSize") && GetEnvironmentVariableW(L"NSFW_FAIL_WRITE",NULL,0)) return false;'
     [IO.File]::WriteAllText($file,$src.Replace($entry,$fault+[Environment]::NewLine+$entry))
+    # Fail only in the private test build, after earlier values on the page were written.
+    $file = (Resolve-Path PageSettings.h).Path
+    $src = [IO.File]::ReadAllText($file)
+    $entry = '    bool Write(HKEY key,const wchar_t *name) const {'
+    if (!$src.Contains($entry)) { throw 'Page settings write changed' }
+    $fault = @'
+      wchar_t target[64]={};
+      if (GetEnvironmentVariableW(L"NSFW_FAIL_WRITE",target,64) &&
+          (!wcscmp(name,target) || (!wcscmp(target,L"rollback") &&
+          (!wcscmp(name,L"PreviewUncertain") || (!present && !wcscmp(name,L"PasswordCP")))))) return false;
+'@
+    [IO.File]::WriteAllText($file,$src.Replace($entry,$entry+[Environment]::NewLine+$fault))
     & $env:ComSpec /d /c ('call "' + $vars + '" && nmake /NOLOGO PLATFORM=x64') *> "$work\compile.log"
     if ($LASTEXITCODE) { throw "Test build failed. See $work\compile.log" }
     $engine = (Resolve-Path x64\NSFW-Zip.exe).Path

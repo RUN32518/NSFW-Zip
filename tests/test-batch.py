@@ -82,8 +82,8 @@ def split(d,leaf='set',ext='7z'):
     assert len(vols)==3
     return vols
 
-def open_page(index):
-    p=subprocess.Popen([APP/"NSFW-Zip.exe",OUT])
+def open_page(index,app=APP):
+    p=subprocess.Popen([app/"NSFW-Zip.exe",OUT])
     main=wait_for(p.pid,lambda w:str(OUT) in label(w))
     time.sleep(.15)
     click(main,900)
@@ -155,7 +155,7 @@ def editor(sample):
         assert any(l=='0' and v=='NSFWZip.Preview.0' for l,_,v in both),both
         assert any(l=='1' and v=='NSFWZip.SubPreview.0' for l,_,v in both),both
         for l in ('0','1'):
-            assert len([a for a,b,vv in both if a==l and '并删除' in b])==8
+            assert len([a for a,b,vv in both if a==l and '永久删除源文件' in b])==8
         on(6351)
         on(6355)
         assert all(s.startswith('─') for s in labels())
@@ -435,7 +435,8 @@ def integration():
     sample=OUT/"example.zip"
     writezip(sample,[("abc/1.jpg","example")])
     initial=menu(sample)
-    assert initial[0][1]==menu_title and not any("并删除" in s for _,s,_ in initial)
+    assert initial[0][1]==menu_title and not any(v=='NSFWZip.Extract.'+str(n)
+        for _,_,v in initial for n in range(8,16))
     assert sum(int(l=="1" and ("重命名解压" in s or s=="自动解压")) for l,s,_ in initial)==5
     import psutil
     before=set(psutil.pids())
@@ -494,8 +495,8 @@ def integration():
         assert not any('解压' in b for a,b,v in menu(f))
     winreg.SetValueEx(key,'Lang',0,1,"en")
     names=[s for _,s,_ in menu(sample)]
-    assert "Extract and Rename (Flatten) and Delete" in names,names
-    assert {"Auto Extract", "Auto Extract and Delete"} <= set(names),names
+    assert "Extract and Rename (Flatten) and Permanently Delete Source" in names,names
+    assert {"Auto Extract", "Auto Extract and Permanently Delete Source"} <= set(names),names
     winreg.SetValueEx(key,'Lang',0,1,"zh-cn")
     for i,mode in enumerate(MODES):
         d=fixture('forward'+str(i))
@@ -508,7 +509,7 @@ def integration():
 
 def board_ready(p, previous=None):
     return wait_for(p.pid,lambda h:h!=previous and get(h,6500) and
-        '关闭' in label(get(h,2)) and user.IsWindowVisible(get(h,6504)))
+        label(get(h,2)).replace('&','').startswith(('关闭','Close')) and user.IsWindowVisible(get(h,6504)))
 
 
 def selection(view):
@@ -520,7 +521,7 @@ def selection(view):
         result.append(i)
 
 
-def select_row(view,index,mods=0):
+def row_point(view,index):
     # Derive row pitch from the actual control to include system DPI and font.
     header=send(view,0x101f,0,None)
     rect=(c.c_long*4)()
@@ -528,7 +529,11 @@ def select_row(view,index,mods=0):
     top=rect[3]-rect[1]
     user.GetClientRect(view,c.byref(rect))
     pitch=(rect[3]-top)/(send(view,0x1028,0,None)+.5)
-    pos=20|int(top+(index+.5)*pitch)<<16
+    return 20|int(top+(index+.5)*pitch)<<16
+
+
+def select_row(view,index,mods=0):
+    pos=row_point(view,index)
     user.PostMessageW(view,0x201,1|mods,pos)
     user.PostMessageW(view,0x202,mods,pos)
     time.sleep(.06)
@@ -751,12 +756,160 @@ def batch_progress():
     print('PASS round/current progress, speed, ETA, pause, resume, filter',flush=True)
 
 
+def final_write(case,mode='--auto',lang='zh-cn'):
+    # Hold the conflict dialog open between planning and the final write.
+    d=fixture('final-'+case+mode+'-'+lang)
+    z=d/'sample.zip'
+    root=d/'sample'
+    root.mkdir()
+    files=[root/(str(i)+'.txt') for i in range(1,5)]
+    writezip(z,[(path.name,b'new') for path in files])
+    source=z.read_bytes()
+    early=case in ('restore','recovery')
+    if early:files[0].write_bytes(b'old first')
+    target=files[0 if case=='first' else 2]
+    target.write_bytes(b'original')
+    untouched=root/'keep.txt'
+    untouched.write_bytes(b'keep')
+    other=d/'second.zip'
+    batch=case=='batch'
+    if batch:writezip(other,[('other.txt',b'second')])
+    winreg.SetValueEx(key,'Lang',0,1,lang)
+    isolation.verify()
+    p=subprocess.Popen([g,mode,z]+([other] if batch else [])+['--delete'],cwd=d)
+    lock=None
+    try:
+        def conflict(path):
+            return wait_for(p.pid,lambda h:get(h,6244) and label(get(h,6241)).endswith(path.name))
+        click(conflict(root),6244)
+        if early:click(conflict(files[0]),6244)
+        prompt=conflict(target)
+        if case=='changed':
+            target.write_bytes(b'changed after planning')
+        elif case=='swapped':
+            stamp=target.stat().st_mtime_ns
+            external=d/'external.tmp'
+            external.write_bytes(b'new-else')
+            os.utime(external,ns=(stamp,stamp))
+            external.replace(target)
+        else:
+            lock=c.windll.kernel32.CreateFileW(str(target),0x80000000,0,None,3,0,None)
+            assert lock!=-1
+        click(prompt,6244)
+        if batch:
+            progress=board_ready(p)
+            summary=label(get(progress,6501))
+            assert '完成 1/2' in summary and '失败 1' in summary,summary
+            view=get(progress,6504)
+            select_row(view,0)
+            check_popup(p,progress,{6510,6511,6512,6513,6514,6515,6517})
+            pos=row_point(view,0)
+            for msg in (513,514,515,514):user.PostMessageW(view,msg,1 if msg!=514 else 0,pos)
+            w=wait_for(p.pid,lambda h:label(h)=='任务详情')
+            assert not other.exists() and (d/'other.txt').read_bytes()==b'second'
+        else:
+            w=wait_for(p.pid,lambda h:get(h,65535) and get(h,20))
+            progress=user.GetWindow(w,4)
+        report=label(get(w,65535))
+        user.PostMessageW(w,16,0,0)
+        wait_for(p.pid,lambda h:h==progress and user.IsWindowEnabled(h))
+        user.PostMessageW(progress,16,0,0)
+        assert p.wait(5)!=0
+    finally:
+        if lock is not None and lock!=-1:c.windll.kernel32.CloseHandle(lock)
+        if p.poll() is None:p.kill();p.wait()
+        winreg.SetValueEx(key,'Lang',0,1,'zh-cn')
+        isolation.verify()
+    assert z.read_bytes()==source and untouched.read_bytes()==b'keep'
+    assert target.read_bytes()=={'changed':b'changed after planning','swapped':b'new-else'}.get(case,b'original')
+    assert str(root) in report and str(target) in report and not files[3].exists(),report
+    if case=='recovery':
+        backup,=d.glob('.nsfw-*/old-*')
+        assert str(backup) in report and backup.read_bytes()==b'old first'
+        assert files[0].read_bytes()==b'' and list(backup.parent.iterdir())==[backup]
+    else:
+        assert not list(d.glob('.nsfw-*'))
+    if case=='first':
+        assert '未写入文件  0/4' in report and not files[1].exists() and not files[2].exists(),report
+    else:
+        assert files[1].read_bytes()==b'new' and str(files[1]) in report
+        if early:
+            assert '仅写入部分文件  1/4' in report,report
+            if case=='restore':
+                assert files[0].read_bytes()==b'old first' and '已恢复原文件  1' in report
+        else:
+            assert files[0].read_bytes()==b'new' and str(files[0]) in report
+            assert ('Some files were written  2/4' if lang=='en' else '仅写入部分文件  2/4') in report,report
+    print('PASS final write',case,mode,lang,flush=True)
+
+
+def final_writes():
+    final_write('first')
+    final_write('locked')
+    final_write('changed','--rename')
+    final_write('swapped','--rename-collapse','en')
+    final_write('restore','--rename-merge')
+    final_write('batch','--rename-all')
+
+
+def assignment_timing():
+    # Keep the assignment dialog open across two real archive boundaries.
+    # The first wait exceeds the speed window, the second checks resumption.
+    d=fixture('assignment-timing')
+    a,b,z=[d/(s+'.zip') for s in 'ABC']
+    for path in (a,b):
+        writezip(path,[(f'{path.stem}/{i:05d}.txt',b'item') for i in range(14000)])
+    with pyzipper.AESZipFile(z,'w',encryption=pyzipper.WZ_AES) as f:
+        f.setpassword(password.encode())
+        f.writestr('verified.bin',b'v'*2097152)
+    p=subprocess.Popen([g,'--here',a,b,z],cwd=d)
+    try:
+        w=wait_for(p.pid,lambda h:get(h,6500))
+        view=get(w,6504)
+        send(get(w,6500),245,0,None)
+        def values():
+            return tuple(label(get(w,i)) for i in (120,121,123))
+        for n,path in enumerate((a,b),1):
+            wait_for(p.pid,lambda h:h==w and send(view,0x1004,0,None)==3 and path.name in label(get(w,6503)))
+            select_row(view,2)
+            click(w,6517)
+            dlg=wait_for(p.pid,lambda h:get(h,6312) and '指定密码' in label(h))
+            initial=values()[0] or '00:00:00'
+            deadline=time.monotonic()+20
+            while f'完成 {n}/3' not in label(get(w,6501)):
+                assert p.poll() is None and time.monotonic()<deadline
+                time.sleep(.05)
+            time.sleep(.35)
+            before=values()
+            elapsed,eta,speed=before
+            assert elapsed>initial and '/s' in speed and eta.count(':')==2,before
+            time.sleep(5.6 if n==1 else 1.3)
+            assert values()==before,(before,values())
+            assert not (d/'verified.bin').exists()
+            if n==1:
+                assert not (d/'B').exists()
+                click(dlg,2)
+            else:
+                choose(dlg,6307,65001)
+                put(get(dlg,120),password)
+                click(dlg)
+        final=board_ready(p)
+        assert '完成 3/3' in label(get(final,6501)) and label(get(final,121))=='00:00:00'
+        user.PostMessageW(final,16,0,0)
+        assert p.wait(4)==0 and (d/'verified.bin').read_bytes()==b'v'*2097152
+    finally:
+        if p.poll() is None:p.kill();p.wait()
+    for path in (a,b):
+        for item in (d/path.stem).glob('*.txt'):item.unlink()
+    print('PASS assignment timing during extraction, blocked starts, cancel and confirm',flush=True)
+
+
 def assign_password(p,w,indices,value,cancel=False):
     view=get(w,6504)
     for i,n in enumerate(indices):select_row(view,n,8 if i else 0)
     assert selection(view)==indices,selection(view)
     click(w,6517)
-    dlg=wait_for(p.pid,lambda h:get(h,6312) and '指定密码' in label(h))
+    dlg=wait_for(p.pid,lambda h:get(h,6312) and ('指定密码' in label(h) or 'Assign password' in label(h)))
     assert str(len(indices)) in label(get(dlg,6312))
     assert not user.IsWindowVisible(get(dlg,6310)) and not user.IsWindowVisible(get(dlg,6311))
     choose(dlg,6307,65001)
@@ -962,7 +1115,7 @@ def batch_board():
                     click(w,6505)
                 elif '完成 3/3' in counts:
                     assert send(check,240,0,None)==1 and send(view,0x1004,0,None)==0
-                    assert '暂无' in label(get(w,6509))
+                    assert label(get(w,6509))=='暂无异常任务'
                     send(check,245,0,None)
                     assert send(view,0x1004,0,None)==3
                     user.PostMessageW(w,16,0,0)
@@ -1015,6 +1168,66 @@ def batch_removal():
     print('PASS single row per volume group, deletion-only failure excludes retry',flush=True)
 
 
+def issue_actions(log,lang):
+    # Fault build only. Folder and clipboard actions go to the private log.
+    winreg.SetValueEx(key,'Lang',0,winreg.REG_SZ,lang)
+    isolation.verify()
+    switch('OpenOutput',0)
+    switch('PermanentDelete',1)
+    switch('BatchSound',0)
+    d=fixture('issues-'+lang)
+    dest=d/'output'
+    dest.mkdir()
+    good,skip,bad,kept=[d/name for name in ('a.zip','b.zip','c.zip','hold-back-d.zip')]
+    writezip(good,[('a.txt','first')])
+    writezip(skip,[('b.txt','second')])
+    bad.write_bytes(b'invalid')
+    writezip(kept,[('d.txt','last')])
+    (dest/'b.txt').write_text('keep')
+    def trace(w,cmd):
+        send(w,273,cmd,None)
+        text=log.read_text('utf-16le')
+        log.unlink()
+        return text
+    p=subprocess.Popen([g,'--auto',good,skip,bad,kept,'--output',dest,'--delete'],cwd=d)
+    try:
+        conflict=wait_for(p.pid,lambda h:get(h,6245))
+        click(conflict,6245)
+        w=board_ready(p)
+        view=get(w,6504)
+        texts=tuple(label(get(w,i)) for i in (6508,6507,6506,6505))
+        expected=('仅显示异常任务','复制异常列表','打开源包所在文件夹','重试失败和跳过项') if lang=='zh-cn' else (
+            'Show only tasks with issues','Copy issue list','Open source folder','Retry failed / skipped')
+        assert texts==expected,texts
+        summary=label(get(w,6501))
+        assert send(view,0x1004,0,None)==4
+        report=trace(w,6507)
+        assert str(good) not in report and all(str(z) in report for z in (skip,bad,kept)),report
+        send(get(w,6508),245,0,None)
+        assert send(view,0x1004,0,None)==3 and trace(w,6507)==report
+        select_row(view,2)
+        assert Path(trace(w,6506).strip())==d
+        assert Path(trace(w,6511).strip())==dest
+        assert Path(trace(w,6510).strip())==d and label(get(w,6501))==summary
+        (dest/'b.txt').unlink()
+        writezip(bad,[('c.txt','fixed')])
+        writezip(kept,[('unexpected.txt','do not re-extract')])
+        click(w,6505)
+        w=board_ready(p,w)
+        assert send(get(w,6504),0x1004,0,None)==1 and not user.IsWindowEnabled(get(w,6505))
+        assert (dest/'b.txt').read_text()=='second' and (dest/'c.txt').read_text()=='fixed'
+        assert kept.exists() and not (dest/'unexpected.txt').exists()
+        remaining=trace(w,6507)
+        assert str(kept) in remaining and all(str(z) not in remaining for z in (good,skip,bad))
+        user.PostMessageW(w,16,0,0)
+        p.wait(4)
+        print('PASS',lang,'issue labels, filter, copy, source/output folders and retry scope',flush=True)
+    finally:
+        if p.poll() is None:p.kill();p.wait()
+        winreg.SetValueEx(key,'Lang',0,winreg.REG_SZ,'zh-cn')
+        isolation.verify()
+
+
 def task_actions(log):
     switch('OpenOutput',0)
     switch('PermanentDelete',1)
@@ -1061,6 +1274,18 @@ def task_actions(log):
             send(w,273,6514,None)
             assert len(lines())>1
             log.unlink()
+            if mode=='--here':
+                # The fault build intercepts the clipboard. Assignment markers
+                # belong only to the live UI, not the copied issue list.
+                send(w,273,6507,None)
+                report=lines()
+                assert report and any(invalid.name in line for line in report)
+                log.unlink()
+                assign_password(p,w,[2],password)
+                send(w,273,6507,None)
+                assert lines()==report
+                log.unlink()
+                assign_password(p,w,[2],'')
             for i,src,target in ((0,single,dest/('one (1).txt' if common else 'one.txt')),
                                  (1,grouped,dest/('b' if mode=='--rename' else 'old'))):
                 select_row(view,i)
@@ -1099,9 +1324,132 @@ def task_actions(log):
     print('PASS removal count, source/output/error actions, completion and cancellation sound calls',flush=True)
 
 
+def shell_deletion():
+    import psutil
+    assert sys.argv[1:]==['--faults']
+    d=fixture('no_bin_shell')
+    z=d/'example.zip'
+    writezip(z,[('a.txt','new')])
+    def level(ids):
+        return struct.pack('<II80s',sum(1<<n for n in ids),len(ids),bytes(ids))
+    layout=level(list(range(28)))+level([i for i in range(28) if i!=26])
+    winreg.SetValueEx(key,'MenuLayout1',0,winreg.REG_BINARY,layout)
+    switch('PermanentDelete',0)
+    winreg.SetValueEx(key,'Lang',0,1,'en')
+    isolation.verify()
+    assert sum('Move Source to Recycle Bin' in s for _,s,_ in menu(z))==16
+    winreg.SetValueEx(key,'Lang',0,1,'zh-cn')
+    isolation.verify()
+    # Pause the real shell DLL between constructing the menu and invoking Auto Extract.
+    with subprocess.Popen([probe,shell,z,'NSFWZip.Extract.11','--wait-before-invoke'],
+                          stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc:
+        try:
+            captions=[]
+            for line in proc.stdout:
+                if line.strip()==b'READY':break
+                captions.append(line.decode('utf8'))
+            else:raise AssertionError('Shell probe exited before invocation')
+            assert sum('自动解压并将源文件移至回收站' in s for s in captions)==2
+            switch('PermanentDelete',1)
+            isolation.verify()
+            proc.communicate(b'1',timeout=8)
+            assert not proc.returncode
+        finally:
+            if proc.poll() is None:proc.kill()
+    for _ in range(60):
+        for child in psutil.process_iter(['exe']):
+            if child.info['exe'] and Path(child.info['exe'])==g:break
+        else:
+            time.sleep(.04)
+            continue
+        break
+    else:raise AssertionError('Expected the private extraction process')
+    try:
+        report=wait_for(child.pid,lambda h:get(h,65535) and get(h,20))
+        assert '回收站不可用' in label(get(report,65535))
+        assert z.exists() and (d/'a.txt').read_bytes()==b'new'
+        user.PostMessageW(report,16,0,0)
+        child.wait(5)
+    finally:
+        if child.is_running():child.kill();child.wait(4)
+    winreg.DeleteValue(key,'MenuLayout1')
+    isolation.verify()
+    print('PASS quick action honors the open menu after the preference changes',flush=True)
+
+def deletion_mode():
+    # The fault build blocks recycling under no_bin. No real Recycle Bin operations.
+    assert sys.argv[1:]==['--faults']
+    d=fixture('no_bin_mode')
+    a,b,retry=[d/(s+'.zip') for s in 'abc']
+    for initial in (0,1):
+        switch('PermanentDelete',initial)
+        isolation.verify()
+        writezip(a,[('a.txt','new')])
+        writezip(b,[('b.txt','new')])
+        retry.write_bytes(b'broken')
+        (d/'a.txt').write_bytes(b'old')
+        p=subprocess.Popen([g,'--auto',a,b,retry,'--delete'],cwd=d)
+        try:
+            prompt=wait_for(p.pid,lambda h:get(h,6241))
+            switch('PermanentDelete',1-initial)
+            isolation.verify()
+            click(prompt,6244)
+            w=board_ready(p)
+            assert a.exists()==b.exists()==(not initial)
+            assert '失败 1' in label(get(w,6501))
+            writezip(retry,[('c.txt','new')])
+            click(w,6505)
+            w=board_ready(p,w)
+            assert '完成 3/3' in label(get(w,6501))
+            assert retry.exists()==(not initial)
+            assert not user.IsWindowEnabled(get(w,6505))
+            user.PostMessageW(w,16,0,0)
+            p.wait(4)
+        finally:
+            if p.poll() is None:p.kill();p.wait()
+        for n in 'abc':
+            out=d/(n+'.txt')
+            assert out.read_bytes()==b'new'
+            out.unlink()
+        for lang,word in [('en','Recycle Bin' if initial else 'Permanently delete'),
+                          ('zh-cn','移至回收站' if initial else '永久删除')]:
+            winreg.SetValueEx(key,'Lang',0,1,lang)
+            isolation.verify()
+            dest=d/('out'+str(initial))
+            writezip(a,[('next.txt','next')])
+            p=subprocess.Popen([g,'x','-ad','-o'+str(dest),a],cwd=d)
+            try:
+                w=wait_for(p.pid,lambda h:get(h,6366))
+                assert word in label(get(w,6366)),label(get(w,6366))
+                if lang=='en':
+                    click(w,2)
+                    p.wait(4)
+                    assert a.exists() and not dest.exists()
+                    continue
+                send(get(w,6366),245,0,None)
+                switch('PermanentDelete',initial)
+                isolation.verify()
+                click(w)
+                if initial:
+                    report=wait_for(p.pid,lambda h:get(h,65535) and get(h,20))
+                    assert '回收站不可用' in label(get(report,65535))
+                    user.PostMessageW(report,16,0,0)
+                p.wait(4)
+                assert a.exists()==bool(initial) and next(dest.rglob('next.txt')).read_bytes()==b'next'
+            finally:
+                if p.poll() is None:p.kill();p.wait()
+                isolation.verify()
+    switch('PermanentDelete',1)
+    isolation.verify()
+    print('PASS fixed deletion mode during conflicts and retries, next dialog in both languages',flush=True)
+
 def faults():
+    final_write('recovery')
+    shell_deletion()
+    deletion_mode()
     log=OUT/'open.log'
     os.environ['NSFW_TEST_LOG']=str(log)
+    for lang in ('zh-cn','en'):issue_actions(log,lang)
     task_actions(log)
     d=fixture('partial_failure')
     vols=split(d)
@@ -1148,12 +1496,14 @@ if __name__=="__main__":
             if '--switch' in sys.argv:sys.exit(0)
             nonbatch_progress()
             batch_progress()
+            assignment_timing()
             selective_retry()
             assigned_retry()
             assigned_waiting()
             if '--board' in sys.argv:sys.exit(0)
             batch_board()
             batch_removal()
+            final_writes()
             outputs()
             volumes()
             safety()

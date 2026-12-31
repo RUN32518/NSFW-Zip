@@ -28,7 +28,10 @@ inline WICBitmapTransformOptions Orientation(IWICBitmapFrameDecode *frame)
 }
 typedef std::vector<Byte> Bytes;
 
-inline bool Decode(IWICImagingFactory *factory,Bytes &bytes,int side,Bytes &pixels)
+enum class DecodeIssue { Failed, Unsupported, Dimensions };
+
+inline bool Decode(IWICImagingFactory *factory,Bytes &bytes,int side,Bytes &pixels,
+    DecodeIssue *issue=nullptr)
 {
   CMyComPtr<IWICStream> stream;
   CMyComPtr<IWICBitmapDecoder> decoder;
@@ -36,11 +39,20 @@ inline bool Decode(IWICImagingFactory *factory,Bytes &bytes,int side,Bytes &pixe
   CMyComPtr<IWICBitmapScaler> scaler;
   CMyComPtr<IWICFormatConverter> converter;
   UINT w=0,h=0;
+  if (issue) *issue=DecodeIssue::Failed;
   if (bytes.empty() || FAILED(factory->CreateStream(&stream)) ||
-      FAILED(stream->InitializeFromMemory(bytes.data(),(DWORD)bytes.size())) ||
-      FAILED(factory->CreateDecoderFromStream(stream,NULL,WICDecodeMetadataCacheOnDemand,&decoder)) ||
-      FAILED(decoder->GetFrame(0,&frame)) || FAILED(frame->GetSize(&w,&h)) ||
-      !w || !h || w>65535 || h>65535 || (UInt64)w*h>64000000) return false;
+      FAILED(stream->InitializeFromMemory(bytes.data(),(DWORD)bytes.size()))) return false;
+  const HRESULT hr=factory->CreateDecoderFromStream(stream,NULL,WICDecodeMetadataCacheOnDemand,&decoder);
+  if (FAILED(hr)) {
+    if (issue && (hr==WINCODEC_ERR_COMPONENTNOTFOUND || hr==WINCODEC_ERR_UNKNOWNIMAGEFORMAT))
+      *issue=DecodeIssue::Unsupported;
+    return false;
+  }
+  if (FAILED(decoder->GetFrame(0,&frame)) || FAILED(frame->GetSize(&w,&h)) || !w || !h) return false;
+  if (w>65535 || h>65535 || (UInt64)w*h>64000000) {
+    if (issue) *issue=DecodeIssue::Dimensions;
+    return false;
+  }
   CMyComPtr<IWICBitmapSource> embedded;
   CMyComPtr<IWICBitmapFlipRotator> rotated;
   IWICBitmapSource *source=frame;

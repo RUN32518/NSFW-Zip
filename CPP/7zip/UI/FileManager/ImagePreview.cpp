@@ -154,32 +154,40 @@ Z7_COM7F_IMF(Extract::CryptoGetTextPassword(BSTR *password))
   COM_TRY_END
 }
 
-class Prepare Z7_final: public CProgressThreadVirt
+// Scan metadata once, before asking for permission. Extraction uses these
+// exact entries, including the decision to skip unrelated encrypted files.
+class ImageScan Z7_final: public CProgressThreadVirt
 {
 public:
   const CArc *arc;
   UInt32 selected;
-  wstring folder;
-  UString first;
-  UString password;
   bool havePassword;
-  bool includeLocked;
+  bool skippedLocked=false;
+  std::vector<Image> items;
+  UInt64 total=0;
+
   HRESULT ProcessVirt() Z7_override
   {
+    bool encrypted=false;
+    RINOK(Archive_GetItemBoolProp(arc->Archive,selected,kpidEncrypted,encrypted))
+    const bool includeLocked=encrypted || havePassword;
     UInt32 count=0;
     RINOK(arc->Archive->GetNumberOfItems(&count))
-    std::vector<Image> items;
-    UInt64 total=0;
+    Sync.Set_FilesProgressMode(true);
+    RINOK(Sync.Set_NumFilesTotal(count))
     bool found=false;
     for (UInt32 i=0;i<count;i++) {
-      if ((i&255)==0) {RINOK(Sync.CheckStop())}
+      if ((i&255)==0) {
+        Sync.Set_NumFilesCur(i);
+        RINOK(Sync.CheckStop())
+      }
       UString path;
       RINOK(arc->GetItem_Path(i,path))
       if (!IsPreviewImage(path) || !IsFile(arc->Archive,i)) continue;
       // Do not unlock unrelated encrypted entries to preview a public image.
       bool locked=false;
       RINOK(Archive_GetItemBoolProp(arc->Archive,i,kpidEncrypted,locked))
-      if (locked && !includeLocked) continue;
+      if (locked && !includeLocked) { skippedLocked=true; continue; }
       bool defined=false;
       UInt64 size=0;
       RINOK(arc->GetItem_Size(i,size,defined))
@@ -189,16 +197,57 @@ public:
       items.push_back({i,size,path.Ptr(),wstring()});
     }
     if (!found) return E_FAIL;
+    Sync.Set_NumFilesCur(count);
+    return Sync.CheckStop();
+  }
+
+  wstring Summary() const
+  {
+    wchar_t space[64];
+    if (total<1024)
+      swprintf_s(space,L"%u %s",(unsigned)total,Tr(L"字节",total==1?L"byte":L"bytes"));
+    else {
+      double size=(double)total/1024;
+      const wchar_t *unit=L"KiB";
+      if (size>=1024) { size/=1024; unit=L"MiB"; }
+      if (size>=1024) { size/=1024; unit=L"GiB"; }
+      swprintf_s(space,L"%.2f %s",size,unit);
+    }
+    wstring text=Tr(L"将临时提取 ",L"Extracting ");
+    text+=std::to_wstring(items.size());
+    text+=Tr(L" 张图片，预计占用 ",items.size()==1 ?
+        L" image will need about " : L" images will need about ");
+    text+=space;
+    return text+Tr(L"。",L" of temporary space.");
+  }
+};
+
+class Prepare Z7_final: public CProgressThreadVirt
+{
+public:
+  ImageScan &scan;
+  wstring folder;
+  UString first;
+  UString password;
+  NDesk::PasswordContext passwordContext;
+  bool havePassword;
+  explicit Prepare(ImageScan &s): scan(s),havePassword(s.havePassword) {}
+
+  HRESULT ProcessVirt() Z7_override
+  {
+    NDesk::PasswordScope scope(passwordContext);
+    std::vector<Image> &items=scan.items;
     ULARGE_INTEGER available;
-    if (!GetDiskFreeSpaceExW(folder.c_str(),&available,NULL,NULL) || total>available.QuadPart)
+    if (!GetDiskFreeSpaceExW(folder.c_str(),&available,NULL,NULL) || scan.total>available.QuadPart)
       return HRESULT_FROM_WIN32(ERROR_DISK_FULL);
-    if (total>((UInt64)512<<20) || items.size()>5000) {
-      WaitCreating();
-      wchar_t msg[256];
-      swprintf_s(msg,L"%u %s · %.1f MB\n%s",(unsigned)items.size(),Tr(L"张图片",L"images"),
-          (double)total/1048576,Tr(L"继续准备临时预览文件吗？",L"Prepare temporary previews?"));
-      if (::MessageBoxW(*this,msg,L"NSFW-Zip",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES)
-        return E_ABORT;
+    if (scan.total>((UInt64)512<<20) || items.size()>5000) {
+      const wstring msg=scan.Summary()+Tr(L"\n准备预览可能需要较长时间，是否继续？",
+          L"\nPreparing previews may take a while. Continue?");
+      bool proceed=false;
+      RunPrompt([&](HWND owner) {
+        proceed=::MessageBoxW(owner,msg.c_str(),L"NSFW-Zip",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES;
+      });
+      if (!proceed) return E_ABORT;
     }
     std::stable_sort(items.begin(),items.end(),[](const Image &a,const Image &b) {
       const size_t ai=a.path.find_last_of(L"\\/"), bi=b.path.find_last_of(L"\\/");
@@ -214,7 +263,7 @@ public:
       for (wchar_t &c:leaf)
         if (c<32 || wcschr(L":*?\"<>|",c) || (c>=0x202a && c<=0x202e)) c=L'_';
       item.local=folder+L"\\"+number+leaf;
-      if (item.id==selected) first=item.local.c_str();
+      if (item.id==scan.selected) first=item.local.c_str();
     }
     // The engine needs ascending item indices, independent of display order.
     std::sort(items.begin(),items.end(),[](const Image &a,const Image &b){return a.id<b.id;});
@@ -226,7 +275,7 @@ public:
     cb->items=&items;
     cb->defined=havePassword;
     cb->pass=password;
-    RINOK(arc->Archive->Extract(indices.ConstData(),indices.Size(),0,callback))
+    RINOK(scan.arc->Archive->Extract(indices.ConstData(),indices.Size(),0,callback))
     if (cb->finished!=items.size()) return E_FAIL;
     havePassword=cb->defined;
     password=cb->pass;
@@ -260,24 +309,38 @@ bool CImagePreview::Open(HWND window,IFolderFolder *folder,unsigned index,const 
       return true;
     }
   }
-  if (::MessageBoxW(window,Tr(L"无法直接将此压缩包交给 Honeyview。要将包内图片提取到临时目录吗？加密图片会以明文暂存。",
-      L"Cannot open this archive directly in Honeyview. Extract images to a temporary folder? Decrypted images will be stored there."),
-      L"NSFW-Zip",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) return true;
-  bool encrypted=false;
-  if (Archive_GetItemBoolProp(arc.Archive,(UInt32)real,kpidEncrypted,encrypted)!=S_OK) return true;
+  ImageScan scan;
+  scan.WaitMode=true;
+  scan.arc=&arc;
+  scan.selected=(UInt32)real;
+  scan.havePassword=link.UsePassword;
+  if (scan.Create(UString(Tr(L"统计预览图片",L"Counting images for preview")),window)!=S_OK) {
+    ::MessageBoxW(window,Tr(L"无法统计预览图片。",L"Cannot count images for preview."),L"NSFW-Zip",MB_ICONERROR);
+    return true;
+  }
+  if (scan.Result!=S_OK) return true;
+  wstring msg=Tr(L"Honeyview 无法直接打开此压缩包。\n",L"Honeyview cannot open this archive directly.\n");
+  msg+=scan.Summary();
+  if (scan.skippedLocked)
+    msg+=Tr(L"\n未解锁的加密图片将跳过。",L"\nLocked images will be skipped.");
+  msg+=Tr(L"\n\n临时图片以明文保存，包括解密后的图片。请在看图期间保持文件管理器打开。"
+          L"\n关闭 Honeyview 后会清理临时文件。复用已有窗口时，可能要等到文件管理器退出才会清理。"
+          L"\n\n是否继续？",
+          L"\n\nTemporary files are stored unencrypted, including any decrypted images. "
+          L"Keep the file manager open while viewing.\nTemporary files are removed when Honeyview closes. "
+          L"If it reuses a window, files may remain until the file manager exits.\n\nContinue?");
+  if (::MessageBoxW(window,msg.c_str(),L"NSFW-Zip",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES)
+    return true;
   if (!directory.Create(FTEXT("NZi"))) {
     ::MessageBoxW(window,Tr(L"无法创建临时预览目录。",L"Cannot create a temporary image folder."),L"NSFW-Zip",MB_ICONERROR);
     return true;
   }
-  Prepare prep;
+  Prepare prep(scan);
   // Keep the archive path in the file manager title while the progress window runs.
   prep.WaitMode=true;
-  prep.arc=&arc;
-  prep.selected=(UInt32)real;
   prep.folder=directory.GetPath().Ptr();
-  prep.havePassword=link.UsePassword;
-  prep.includeLocked=encrypted || link.UsePassword;
   prep.password=link.Password;
+  prep.passwordContext=link.GetPasswordContext();
   if (prep.Create(UString(Tr(L"准备图片预览",L"Preparing image preview")),window)!=S_OK) {
     ::MessageBoxW(window,Tr(L"无法启动图片预览。",L"Cannot start image preview."),L"NSFW-Zip",MB_ICONERROR);
     return true;
@@ -285,6 +348,7 @@ bool CImagePreview::Open(HWND window,IFolderFolder *folder,unsigned index,const 
   if (prep.Result!=S_OK) return true;
   link.UsePassword=prep.havePassword;
   link.Password=prep.password;
+  link.PasswordCP=prep.passwordContext.cp;
   if (!LaunchHoneyview(window,process,exe,prep.first)) return true;
   selected=us2fs(prep.first);
   return true;

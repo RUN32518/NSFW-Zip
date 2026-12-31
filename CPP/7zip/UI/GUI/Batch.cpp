@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <set>
 #include <algorithm>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -18,7 +19,7 @@ using namespace std;
 using NDesk::Tr;
 using namespace NWindows;
 using NVolume::Lower;
-using NVolume::First;
+using NVolume::FirstNames;
 static wstring Parent(const wstring &s) {
   return s.substr(0,s.rfind(L'\\')+1);
 }
@@ -26,8 +27,24 @@ static bool Ends(const wstring &s,const wchar_t *suffix) {
   size_t n=wcslen(suffix);
   return s.size()>=n && s.compare(s.size()-n,n,suffix)==0;
 }
-UString Leader(const UString &path) {
-  return First(path.Ptr()).c_str();
+static UString ContinuationHint(const NVolume::Candidates &names) {
+  if (names.empty()) return UString();
+  const wstring first=NVolume::UniqueFirst(names);
+  if (!first.empty()) {
+    UString text=Tr(L"请从首卷开始，或检查是否缺卷",L"Start from the first volume or check missing volumes");
+    text.Add_LF();
+    text+=first.c_str();
+    return text;
+  }
+  UString text=Tr(L"请检查是否缺卷。可能的首卷：",L"Check for missing volumes. Possible first volumes:");
+  for (const auto &name:names) {
+    text+=L" ";
+    text+=name.c_str()+(name.find_last_of(L"\\/")+1);
+  }
+  return text;
+}
+UString ContinuationHint(const UString &path) {
+  return ContinuationHint(FirstNames(path.Ptr()));
 }
 
 struct Source {
@@ -182,7 +199,7 @@ struct Jobs::State {
   const CExtractOptions &opt;
   vector<unsigned> order;
   vector<wstring> paths;
-  map<unsigned,wstring> leaders;
+  map<unsigned,NVolume::Candidates> leaders;
   vector<Source> group;
   wstring primary,common,actual,tar;
   NFile::NDir::CTempDir temp;
@@ -201,9 +218,9 @@ Jobs::Jobs(const UStringVector &paths,const CExtractOptions &o):state(new State(
   state->order.reserve(paths.Size());
   FOR_VECTOR(i,paths) {
     state->paths.emplace_back(paths[i].Ptr());
-    wstring leader=First(state->paths.back());
-    if (leader.empty()) state->order.push_back(i);
-    else state->leaders.emplace(i,std::move(leader));
+    auto names=FirstNames(state->paths.back());
+    if (names.empty()) state->order.push_back(i);
+    else state->leaders.emplace(i,std::move(names));
   }
   // Preserve input order within both groups, including on retry.
   for (const auto &pair:state->leaders) state->order.push_back(pair.first);
@@ -226,8 +243,8 @@ bool Jobs::Begin(unsigned index,UString &errors) {
   s.primary=s.paths[index];
   const auto leader=s.leaders.find(index);
   if (leader!=s.leaders.end() && !s.opt.TestMode) {
-    errors+=Tr(L"请从首卷开始，或检查是否缺卷",L"Start from the first volume or check missing volumes");
-    errors+=L"\n";errors+=s.primary.c_str();errors+=L"\n";errors+=leader->second.c_str();errors.Add_LF();
+    errors+=s.primary.c_str();errors.Add_LF();
+    errors+=ContinuationHint(leader->second);errors.Add_LF();
     return false;
   }
   if (s.opt.DeleteSource) s.group.emplace_back(s.primary);
@@ -243,13 +260,19 @@ void Jobs::Volumes(const CArchiveLink &link) {
   State &s=*state;
   if (!s.opt.DeleteSource || s.opt.StdInMode) return;
   while (s.group.size()>1) s.group.pop_back();
+  const wstring primary=Lower(s.primary);
+  set<wstring> seen{primary};
   FOR_VECTOR(i,link.VolumePaths) {
     wstring p=link.VolumePaths[i].Ptr();
-    if (Lower(p)==Lower(s.primary)) continue;
-    if (Lower(First(p))!=Lower(s.primary)) { s.allowed=false; continue; }
-    bool duplicate=false;
-    for (auto &v:s.group) if (Lower(v.path)==Lower(p)) duplicate=true;
-    if (!duplicate) s.group.emplace_back(p);
+    if (!seen.insert(Lower(p)).second) continue;
+    // Verify an engine-opened path against the actual primary. Never add
+    // paths merely because they were selected or matched a naming pattern.
+    const auto names=FirstNames(p);
+    if (none_of(names.begin(),names.end(),[&](const wstring &name){return Lower(name)==primary;})) {
+      s.allowed=false;
+      continue;
+    }
+    s.group.emplace_back(p);
   }
   FOR_VECTOR(i,link.Arcs)
     if (link.Arcs[i].ErrorInfo.IsThereErrorOrWarning()) s.allowed=false;
@@ -311,7 +334,7 @@ bool Jobs::Finish(bool complete,UString &errors) {
   if (!s.opt.DeleteSource) return true;
   unsigned removed=0;
   wstring failed=s.primary;
-  const bool permanent=NDesk::Read(L"PermanentDelete")==1;
+  const bool permanent=s.opt.PermanentDelete.Val;
   HRESULT hr=s.allowed && !s.group.empty()?RemoveGroup(s.group,permanent,removed,failed):E_ACCESSDENIED;
   if (hr==S_OK) { ++s.deleted; return true; }
   ++s.blocked;

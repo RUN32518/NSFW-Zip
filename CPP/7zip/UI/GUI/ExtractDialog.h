@@ -8,6 +8,7 @@
 
 #include "../../../Windows/Control/ComboBox.h"
 #include "../../../Windows/Control/Edit.h"
+#include "../../../Common/MyBuffer.h"
 
 #include "../Common/ExtractMode.h"
 #ifdef NSFWZIP_PLANNER
@@ -50,6 +51,7 @@ class CExtractDialog: public NWindows::NControl::CModalDialog
   NWindows::NControl::CComboBox _overwriteMode;
 #ifdef NSFWZIP_PLANNER
   NWindows::NControl::CComboBox _mode;
+  CByteBuffer _vaultVersion;
   UString _suggestedBase;
   int _normalOverwrite = 0;
   bool _ordinary = true;
@@ -90,6 +92,7 @@ public:
 #ifdef NSFWZIP_PLANNER
   NPlan::PreviewOptions PreviewData;
   bool DeleteSource=false;
+  bool PermanentDelete=false;
   bool CanDelete=false;
   NPlan::Mode PlanMode = NPlan::Ordinary;
 #endif

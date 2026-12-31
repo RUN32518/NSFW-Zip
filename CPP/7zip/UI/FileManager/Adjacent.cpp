@@ -118,22 +118,41 @@ void CPanel::SwitchArchive(int direction) {
   const wstring prefix=path.substr(0,split);
   wstring target=path.substr(split);
   if (direction) {
-    wstring first=NVolume::First(path);
+    const wstring first=NVolume::UniqueFirst(NVolume::FirstNames(path));
     const wstring current=first.empty()?target:first.substr(split);
     target.clear();
     NWindows::NFile::NFind::CEnumerator files;
     files.SetDirPrefix(prefix.c_str());
     NWindows::NFile::NFind::CFileInfo info;
+    bool hasOther=false;
+    bool complete;
     // Find the nearest neighbour in one pass without retaining a directory listing.
-    while (files.Next(info)) {
+    for (;;) {
+      bool found;
+      complete=files.Next(info,found);
+      if (!complete || !found) break;
       if (info.IsDir()) continue;
       const wstring name=info.Name.Ptr();
-      if (!Candidate(name) || !NVolume::First(prefix+name).empty()) continue;
-      if (Compare(name,current)*direction>0 &&
+      if (!Candidate(name) || !NVolume::FirstNames(name).empty()) continue;
+      const int order=Compare(name,current);
+      if (!order) continue;
+      hasOther=true;
+      if (order*direction>0 &&
           (target.empty() || Compare(name,target)*direction<0)) target=name;
     }
-    if (target.empty()) return;
+    if (target.empty()) {
+      if (complete) {
+        if (!hasOther)
+          ShowArchiveNotice(NDesk::Tr(L"当前目录没有其他压缩包",L"No other archives in this folder"));
+        else if (direction<0)
+          ShowArchiveNotice(NDesk::Tr(L"已是第一个压缩包",L"Already at the first archive"));
+        else
+          ShowArchiveNotice(NDesk::Tr(L"已是最后一个压缩包",L"Already at the last archive"));
+      }
+      return;
+    }
   }
+  ClearArchiveNotice();
   CTempFileInfo next;
   next.RelPath=target.c_str();
   next.FolderPath=prefix.c_str();

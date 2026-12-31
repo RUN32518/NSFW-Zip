@@ -1254,6 +1254,10 @@ HRESULT CZipContextMenu::BuildLevel(HMENU hMenu, UINT indexMenu,
           specFolder = GetSubFolderNameForExtract(fs2us(fi0.Name));
         specFolder.Add_PathSepar();
 
+        UInt32 permanent=0;
+        NWindows::NRegistry::CKey settings;
+        if ((actions & 0xff00) && !settings.Open(HKEY_CURRENT_USER,L"" NSFWZIP_REGISTRY,KEY_QUERY_VALUE))
+          settings.GetValue_UInt32_IfOk(L"PermanentDelete",permanent);
         for (unsigned n=0;n<16 && currentCommandID<=commandIDLast;n++)
         {
           if (!(actions & (1u<<n))) continue;
@@ -1261,13 +1265,14 @@ HRESULT CZipContextMenu::BuildLevel(HMENU hMenu, UINT indexMenu,
           CCommandMapItem cmi;
           cmi.CommandInternalID = kind==0?kExtract:(kind==2?kExtractTo:kExtractHere);
           cmi.ExtractAction=(int)n;
+          cmi.PermanentDelete=permanent==1;
           if (kind==0) cmi.Folder=baseFolder+specFolder;
           else if (_dropMode) cmi.Folder=baseFolder;
           if (n<3) FillCommand(cmi.CommandInternalID,mainString,cmi);
           else { cmi.Verb=kMainVerb; cmi.Verb+=".Extract."; cmi.Verb.Add_UInt32(n); }
           UString target=specFolder;
           ReduceString(target);
-          cmi.UserString=NLayout::Label(n,g_LangID.IsEqualTo_Ascii_NoCase("zh-cn"),target);
+          cmi.UserString=NLayout::Label(n,g_LangID.IsEqualTo_Ascii_NoCase("zh-cn"),target,&cmi.PermanentDelete);
           _commandMap.Add(cmi);
           MyInsertMenu(popupMenu,subIndex++,currentCommandID++,cmi.UserString,bitmap);
         }
@@ -1691,7 +1696,7 @@ HRESULT CZipContextMenu::InvokeCommandCommon(const CCommandMapItem &cmi)
         ExtractArchives(_fileNames, cmi.Folder,
             (cmdID == kExtract), // showDialog
             (cmdID == kExtractTo) && _elimDup.Val, // elimDup
-            _writeZone, (UInt32)-1, cmi.ExtractAction
+            _writeZone, (UInt32)-1, cmi.ExtractAction, cmi.PermanentDelete
             );
         break;
       }

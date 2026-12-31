@@ -113,19 +113,25 @@ bool CPanel::DrawViewButton(const DRAWITEMSTRUCT &item)
 
 namespace {
 // Only one entry is expanded at a time. Never write decrypted bytes to disk.
-const unsigned kMaxSlots=512;
+const unsigned kDefaultSlots=512;
 const int kSizes[]={16,32,64,128,256};
 const UINT kRefresh=6381;
 const DWORD kRetainMs=30000;
 
 using NThumbnail::Bytes;
 using NThumbnail::Decode;
+using NThumbnail::DecodeIssue;
 using NThumbnail::kMaxBytes;
+
+enum class ThumbStatus : Byte {
+  Pending, Skip, Loading, Locked, FileLimit, Dimensions, Unsupported, Failed, Ready
+};
 
 struct Job {
   UInt32 real;
   unsigned index;
   Bytes pixels;
+  ThumbStatus status=ThumbStatus::Failed;
 };
 
 // The decoder publishes each verified image as soon as it is available.
@@ -217,9 +223,14 @@ Z7_COM7F_IMF(Reader::SetOperationResult(Int32 result))
 {
   COM_TRY_BEGIN
   RINOK(Check())
-  if (current && result==NArchive::NExtract::NOperationResult::kOK &&
-      Decode(factory,buffer->data,side,current->pixels))
+  if (current && result==NArchive::NExtract::NOperationResult::kOK) {
+    DecodeIssue issue;
+    if (Decode(factory,buffer->data,side,current->pixels,&issue))
+      current->status=ThumbStatus::Ready;
+    else if (issue==DecodeIssue::Unsupported) current->status=ThumbStatus::Unsupported;
+    else if (issue==DecodeIssue::Dimensions) current->status=ThumbStatus::Dimensions;
     pipe->Publish(*current);
+  }
   current=NULL;
   output.Release();
   return Check();
@@ -231,7 +242,7 @@ struct CThumbnailState {
   struct Entry {
     int original=0;
     int slot=-1;
-    bool requested=false;
+    ThumbStatus status=ThumbStatus::Pending;
     UInt64 age=0;
   };
   std::vector<Entry> items;
@@ -241,7 +252,7 @@ struct CThumbnailState {
   bool attached=false, settled=false, solid=false;
   DWORD hiddenAt=0;
   int first=-1,last=-1,step=0;
-  unsigned capacity=0;
+  unsigned capacity=0, normalCapacity=0, pixelLimit=0;
   std::vector<unsigned> running;
   UInt64 clock=0;
   unsigned locked=kParentIndex;
@@ -263,7 +274,8 @@ struct CThumbnailState {
       pipe.ready.clear();
     }
     pipe.wake.notify_all();
-    for (unsigned index:running) if (items[index].slot<0) items[index].requested=false;
+    for (unsigned index:running)
+      if (items[index].slot<0) items[index].status=ThumbStatus::Pending;
     running.clear();
   }
 
@@ -319,8 +331,12 @@ struct CThumbnailState {
         if (job.real>=count) continue;
         UInt64 size=0;
         bool defined=false;
-        if (agent->GetArc().GetItem_Size(job.real,size,defined)!=S_OK ||
-            !defined || !size || size>kMaxBytes) continue;
+        if (agent->GetArc().GetItem_Size(job.real,size,defined)!=S_OK || !defined || !size) continue;
+        if (size>kMaxBytes) {
+          job.status=ThumbStatus::FileLimit;
+          pipe.Publish(job);
+          continue;
+        }
         cb->jobs[job.real]=&job;
       }
       // One sorted Extract call lets solid archives share decompression work.
@@ -355,6 +371,12 @@ struct CThumbnailState {
   }
 
   void Put(Job &job) {
+    Entry &entry=items[job.index];
+    if (job.status!=ThumbStatus::Ready) {
+      entry.status=job.status;
+      return;
+    }
+    entry.status=ThumbStatus::Failed;
     if (job.pixels.empty()) return;
     BITMAPINFO bi={};
     bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
@@ -366,7 +388,6 @@ struct CThumbnailState {
     HBITMAP bmp=CreateDIBSection(NULL,&bi,DIB_RGB_COLORS,&bits,NULL,0);
     if (!bmp) return;
     memcpy(bits,job.pixels.data(),job.pixels.size());
-    Entry &entry=items[job.index];
     if (cached.size()<capacity) {
       entry.slot=ImageList_Add(list,bmp,NULL);
       if (entry.slot>=0) cached.push_back(job.index);
@@ -378,10 +399,11 @@ struct CThumbnailState {
       if (ImageList_Replace(list,previous.slot,bmp,NULL)) {
         entry.slot=previous.slot;
         previous.slot=-1;
-        previous.requested=false;
+        previous.status=ThumbStatus::Pending;
         *old=job.index;
       }
     }
+    if (entry.slot>=0) entry.status=ThumbStatus::Ready;
     DeleteObject(bmp);
   }
 };
@@ -418,6 +440,7 @@ void CPanel::StopThumbnails(bool retain)
   if (s->attached && ::IsWindow(_listView)) {
     _listView.SetRedraw(false);
     CDisableNotify freeze(*this);
+    _listView.SetExtendedListViewStyle(LVS_EX_INFOTIP,0);
     _listView.SetImageList(s->system,LVSIL_NORMAL);
     ListView_SetIconSpacing((HWND)_listView,LOWORD(s->spacing),HIWORD(s->spacing));
     const int count=ListView_GetItemCount((HWND)_listView);
@@ -486,13 +509,14 @@ void CPanel::StartThumbnails(int pendingRows)
         fresh.unlocked=link.UsePassword;
         if (fresh.unlocked) fresh.password=link.Password;
         fresh.names=link.Encoding;
-        fresh.passwords=NDesk::passwordCP;
+        fresh.passwords=link.PasswordCP;
       }
     }
     fresh.items.resize((size_t)count+1);
     fresh.side=MulDiv((int)_zoom,IconSize(),16);
-    const unsigned slots=_zoom<=32?4096u:kMaxSlots;
-    fresh.capacity=(std::min)(slots,(unsigned)((80u<<20)/(4*fresh.side*fresh.side)));
+    const unsigned slots=_zoom<=32?4096u:kDefaultSlots;
+    fresh.pixelLimit=(80u<<20)/(4*fresh.side*fresh.side);
+    fresh.normalCapacity=fresh.capacity=(std::min)(slots,fresh.pixelLimit);
     // Allow the preceding page to pass through the worker without waiting
     // for multiple UI timer ticks. Bound extra queued pixels to 4 MiB.
     if (fresh.solid)
@@ -517,6 +541,7 @@ void CPanel::StartThumbnails(int pendingRows)
   }
   s.system=ListView_GetImageList((HWND)_listView,LVSIL_NORMAL);
   CDisableNotify freeze(*this);
+  if (!_parentFolders.IsEmpty()) _listView.SetExtendedListViewStyle(LVS_EX_INFOTIP,LVS_EX_INFOTIP);
   _listView.SetImageList(s.list,LVSIL_NORMAL);
   const int cell=(std::max)(5*IconSize(),s.side+2*IconSize());
   s.spacing=(DWORD)ListView_SetIconSpacing((HWND)_listView,cell,s.step);
@@ -537,7 +562,7 @@ int CPanel::ThumbnailIcon(unsigned index)
   auto &entry=s.items[key];
   entry.age=++s.clock;
   if (entry.slot>=0) return entry.slot;
-  if (!entry.requested && index!=kParentIndex) s.settled=false;
+  if (entry.status==ThumbStatus::Pending && index!=kParentIndex) s.settled=false;
   auto it=s.icons.find(entry.original);
   if (it!=s.icons.end()) return it->second;
   HICON icon=ImageList_GetIcon(s.system,entry.original,ILD_TRANSPARENT);
@@ -546,6 +571,50 @@ int CPanel::ThumbnailIcon(unsigned index)
   ::DestroyIcon(icon);
   s.icons[entry.original]=slot;
   return slot;
+}
+
+void CPanel::ThumbnailTip(NMLVGETINFOTIPW &tip)
+{
+  CThumbnailState *s=_thumbs;
+  if (!s || !s->attached || _listViewMode!=0 || _parentFolders.IsEmpty() ||
+      !tip.pszText || tip.cchTextMax<=1 || tip.iItem<0 || tip.iSubItem!=0) return;
+  LPARAM key;
+  if (!_listView.GetItemParam((unsigned)tip.iItem,key)) return;
+  const unsigned index=(unsigned)key;
+  if (index==kParentIndex || index>=s->items.size()-1) return;
+  ThumbStatus status=s->items[index].status;
+  if (status==ThumbStatus::Pending) {
+    if (!IsPreviewImage(GetItemName(index)) || IsItem_Folder(index)) return;
+    if (!s->folder) status=ThumbStatus::Failed;
+  }
+  if (s->pipe.stop && (status==ThumbStatus::Pending || status==ThumbStatus::Loading))
+    status=ThumbStatus::Failed;
+  using NDesk::Tr;
+  const wchar_t *text;
+  switch (status) {
+    case ThumbStatus::Pending: text=Tr(L"缩略图等待加载",L"Thumbnail queued"); break;
+    case ThumbStatus::Loading: text=Tr(L"正在加载缩略图…",L"Loading thumbnail..."); break;
+    case ThumbStatus::Locked:
+      text=Tr(L"图片已加密，请点击「解锁缩略图」",L"Encrypted image. Click Unlock thumbnails."); break;
+    case ThumbStatus::FileLimit:
+      text=Tr(L"文件超过 32 MiB，无法显示缩略图",L"No thumbnail. The file exceeds 32 MiB."); break;
+    case ThumbStatus::Dimensions:
+      text=Tr(L"图片尺寸或像素总数超出缩略图限制",L"Image dimensions exceed the thumbnail limit."); break;
+    case ThumbStatus::Unsupported:
+      text=Tr(L"无法识别图片格式，系统可能不支持该格式或文件已损坏",
+          L"Unrecognized image. The format may be unsupported or the file damaged."); break;
+    case ThumbStatus::Failed:
+      text=s->folder ? Tr(L"缩略图加载失败",L"Failed to load thumbnail.")
+                     : Tr(L"此压缩包无法提供缩略图",L"Thumbnails are unavailable for this archive."); break;
+    case ThumbStatus::Skip:
+    case ThumbStatus::Ready:
+    default: return;
+  }
+  // Preserve the list view's existing text for a truncated file name.
+  UString message=tip.pszText;
+  if (!message.IsEmpty()) message+=L"\r\n";
+  message+=text;
+  lstrcpynW(tip.pszText,message,tip.cchTextMax);
 }
 
 void CPanel::UpdateThumbnails()
@@ -596,34 +665,54 @@ void CPanel::UpdateThumbnails()
     if (last>first) ListView_RedrawItems(list,first,last-1);
   }
   if (!idle || last<=first) return;
+  // Some entries never reach SetOperationResult (empty files, read errors,
+  // aborted solid blocks). Only a completed, non-interrupted batch can fail them.
+  for (unsigned index:s->running)
+    if (s->items[index].status==ThumbStatus::Loading) s->items[index].status=ThumbStatus::Failed;
   s->running.clear();
   std::vector<Job> jobs;
   const int page=last-first;
-  const unsigned limit=(std::min)(s->capacity,(unsigned)(3*page));
+  unsigned visibleSlots=0;
   UInt32 low=0,high=0;
   bool combine=false;
   auto request=[&](int row,bool visible) {
     const unsigned index=GetRealItemIndex(row);
     if (index==kParentIndex || index>=s->items.size()-1) return;
     auto &entry=s->items[index];
-    if (visible) entry.age=++s->clock;
-    if (entry.requested) return;
-    if (!IsPreviewImage(GetItemName(index))) { entry.requested=true; return; }
+    if (visible) {
+      entry.age=++s->clock;
+      if (entry.slot>=0) ++visibleSlots;
+    }
+    if (entry.status!=ThumbStatus::Pending) return;
+    if (!IsPreviewImage(GetItemName(index)) || IsItem_Folder(index)) {
+      entry.status=ThumbStatus::Skip;
+      return;
+    }
     const int real=s->folder->GetRealIndex(index);
     if (combine && (high-low>(UInt32)page*2 ||
         (Int64)real+page<low || (Int64)real>(Int64)high+page)) return;
-    entry.requested=true;
+    entry.status=ThumbStatus::Failed;
     bool encrypted=false;
     if (real<0 || Archive_GetItemBoolProp(s->folder->_agentSpec->GetArchive(),
         (UInt32)real,kpidEncrypted,encrypted)!=S_OK) return;
-    if (encrypted && !s->unlocked) s->locked=index;
-    else jobs.push_back(Job{(UInt32)real,index,{}});
+    if (encrypted && !s->unlocked) {
+      s->locked=index;
+      entry.status=ThumbStatus::Locked;
+    }
+    else {
+      entry.status=ThumbStatus::Loading;
+      jobs.push_back(Job{(UInt32)real,index,{}});
+      if (visible) ++visibleSlots;
+    }
   };
-  for (int row=first;row<last && (unsigned)(row-first)<limit;row++) request(row,true);
+  // Count resident and newly requested images, not list positions. A dense
+  // page may borrow extra slots within the pixel budget, but read-ahead may not.
+  for (int row=first;row<last && visibleSlots<s->pixelLimit;row++) request(row,true);
+  s->capacity=(std::max)(s->normalCapacity,visibleSlots);
   // A separate read-ahead request replays the solid block from the start.
   // Include nearby indices in the same sorted extraction. Distant rows
   // (e.g. sorted by size) still wait for the visible page.
-  if ((jobs.empty() || s->solid) && limit>(unsigned)page) {
+  if ((jobs.empty() || s->solid) && s->normalCapacity>(unsigned)page) {
     if (!jobs.empty()) {
       combine=true;
       low=high=jobs.front().real;
@@ -632,7 +721,7 @@ void CPanel::UpdateThumbnails()
         high=(std::max)(high,job.real);
       }
     }
-    unsigned remaining=limit-(unsigned)page;
+    unsigned remaining=s->normalCapacity-(unsigned)page;
     for (int i=0;i<page && remaining;i++) {
       if (last+i<count) { request(last+i,false); --remaining; }
       if (remaining && first>i) { request(first-i-1,false); --remaining; }

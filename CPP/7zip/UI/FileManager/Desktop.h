@@ -1,5 +1,6 @@
 #pragma once
 #include "../../../Common/MyString.h"
+#include "../../../Common/MyBuffer.h"
 #include "DesktopRes.h"
 
 namespace NDesk {
@@ -21,9 +22,26 @@ void SetThumbnailCodePages(UINT names,UINT passwords);
 extern bool batch, reuse, skip, retry, allowSkip, zip;
 extern UString archive;
 extern UString retryMessage;
+// Panel workers carry only the prompt path and encoding. The existing
+// callbacks retain ownership of any password.
+struct PasswordContext {
+  UString path;
+  UInt32 cp = 0;
+};
+class PasswordScope {
+  PasswordContext *previous;
+  PasswordScope(const PasswordScope &) = delete;
+  PasswordScope &operator=(const PasswordScope &) = delete;
+public:
+  explicit PasswordScope(PasswordContext &context);
+  ~PasswordScope();
+};
+const UString &PasswordArchive();
+bool PasswordIsZip();
+UInt32 &PasswordCodePage();
 void Manager(HWND owner);
-void FillPasswords(HWND combo);
-void PickPassword(HWND dialog, HWND combo);
+void FillPasswords(HWND combo,CByteBuffer &version);
+bool PickPassword(HWND dialog,HWND combo,CByteBuffer &version);
 HWND EditOf(HWND combo);
 bool DrawPassword(const DRAWITEMSTRUCT &item);
 }

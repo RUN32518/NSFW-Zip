@@ -163,6 +163,7 @@ static int Main2()
   NPlan::Mode plan = NPlan::Parse(commandStrings[0]);
   int action=-1;
   bool deleteSource=false;
+  CBoolPair permanentDelete;
   const bool here=commandStrings[0]==L"--here";
   const bool named=commandStrings[0]==L"--to";
   if (commandStrings.Size()>1 && commandStrings[0]==L"x" && commandStrings[1].IsPrefixedBy("-nzs"))
@@ -171,7 +172,11 @@ static int Main2()
     if (!commandStrings.Back().IsPrefixedBy("-ai#7zMap")) return NExitCode::kUserError;
     for (int n=0;n<16;n++) {
       UString sw(L"-nzs"); sw.Add_UInt32((unsigned)n);
-      if (sw==commandStrings[1]) action=n;
+      if (sw==commandStrings[1]) action=n; // older shell extension
+      else if (n>=8 && (commandStrings[1]==sw+L"r" || commandStrings[1]==sw+L"p")) {
+        action=n;
+        permanentDelete.SetVal_as_Defined(commandStrings[1]==sw+L"p");
+      }
     }
     if (action<0) return NExitCode::kUserError;
     commandStrings.Delete(1);
@@ -343,6 +348,7 @@ static int Main2()
         ((plan!=NPlan::Ordinary || here || named) && beside);
     eo.NamedFolder=named || action==2;
     eo.DeleteSource=deleteSource;
+    eo.PermanentDelete=permanentDelete;
     (CExtractOptionsBase &)eo = options.ExtractOptions;
     eo.StdInMode = options.StdInMode;
     eo.StdOutMode = options.StdOutMode;

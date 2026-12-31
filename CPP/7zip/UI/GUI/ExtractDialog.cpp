@@ -158,7 +158,7 @@ bool CExtractDialog::OnInit()
   
   #ifndef Z7_SFX
   _passwordControl.Attach(NDesk::EditOf(GetItem(IDE_EXTRACT_PASSWORD)));
-  NDesk::FillPasswords(GetItem(IDE_EXTRACT_PASSWORD));
+  NDesk::FillPasswords(GetItem(IDE_EXTRACT_PASSWORD),_vaultVersion);
   SetItemText(IDC_VAULT,NDesk::Tr(L"管理...",L"Manage..."));
   SetItemText(IDT_FILE_CP,NDesk::Tr(L"文件名编码：",L"Filename encoding:"));
   SetItemText(IDT_PASSWORD_CP,NDesk::Tr(L"密码编码：",L"Password encoding:"));
@@ -238,7 +238,9 @@ bool CExtractDialog::OnInit()
   _overwriteMode.Attach(GetItem(IDC_EXTRACT_OVERWRITE_MODE));
 #ifdef NSFWZIP_PLANNER
   const bool zh = g_LangID.IsEqualTo_Ascii_NoCase("zh-cn");
-  SetItemText(6366,zh?L"解压成功后删除源文件":L"Delete source after success");
+  SetItemText(6366,PermanentDelete ?
+      NDesk::Tr(L"解压成功后永久删除源文件",L"Permanently delete source on success") :
+      NDesk::Tr(L"解压成功后将源文件移至回收站",L"Move source to Recycle Bin on success"));
   CheckButton(6366,CanDelete && DeleteSource);
   EnableItem(6366,CanDelete);
   EnableItem(IDC_PLAN_MODE,CanDelete);
@@ -291,7 +293,7 @@ bool CExtractDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
 #ifdef NSFWZIP_PLANNER
     case IDB_PLAN_PREVIEW:
     {
-      if (!CanDelete) return true;
+      if (!CanDelete || !NDesk::PickPassword(*this,GetItem(IDE_EXTRACT_PASSWORD),_vaultVersion)) return true;
       NPlan::PreviewOptions &p = PreviewData;
       p.mode=(NPlan::Mode)_mode.GetCurSel();
       p.clean=IsButtonCheckedBool(IDB_CLEAN_ONCE);
@@ -328,7 +330,7 @@ bool CExtractDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
       return true;
     case IDC_VAULT:
       NDesk::Manager(*this);
-      NDesk::FillPasswords(GetItem(IDE_EXTRACT_PASSWORD));
+      NDesk::FillPasswords(GetItem(IDE_EXTRACT_PASSWORD),_vaultVersion);
       return true;
     #ifndef Z7_SFX
     case IDX_EXTRACT_NAME_ENABLE:
@@ -356,7 +358,7 @@ bool CExtractDialog::OnCommand(unsigned code, unsigned id, LPARAM param)
 {
   if (id==IDE_EXTRACT_PASSWORD && code==CBN_SELCHANGE)
     ::PostMessageW(*this,WM_COMMAND,IDC_PICK_PASSWORD,0);
-  if (id==IDC_PICK_PASSWORD) { NDesk::PickPassword(*this,GetItem(IDE_EXTRACT_PASSWORD)); return true; }
+  if (id==IDC_PICK_PASSWORD) { NDesk::PickPassword(*this,GetItem(IDE_EXTRACT_PASSWORD),_vaultVersion); return true; }
   if (id == IDC_PLAN_MODE && code == CBN_SELCHANGE)
   {
     EnableItem(IDB_CLEAN_ONCE,_mode.GetCurSel()>=NPlan::Rename);
@@ -421,6 +423,7 @@ void AddUniqueString(UStringVector &list, const UString &s)
 void CExtractDialog::OnOK()
 {
 #ifdef NSFWZIP_PLANNER
+  if (!NDesk::PickPassword(*this,GetItem(IDE_EXTRACT_PASSWORD),_vaultVersion)) return;
   PreviewData.clean=IsButtonCheckedBool(IDB_CLEAN_ONCE);
   DeleteSource=CanDelete && IsButtonCheckedBool(6366);
   PlanMode = CanDelete ? (NPlan::Mode)_mode.GetCurSel() : NPlan::Ordinary;

@@ -579,6 +579,10 @@ bool CPanel::OnNotifyList(LPNMHDR header, LRESULT &result)
       }
     */
 
+    case LVN_GETINFOTIPW:
+      ThumbnailTip(*(NMLVGETINFOTIPW *)header);
+      result = 0;
+      return true;
     case LVN_GETDISPINFOW:
     {
       LV_DISPINFOW *dispInfo = (LV_DISPINFOW *)header;
@@ -678,7 +682,8 @@ bool CPanel::OnNotifyList(LPNMHDR header, LRESULT &result)
 
     case NM_CUSTOMDRAW:
     {
-      if (_mySelectMode || (_markDeletedItems && _thereAreDeletedItems))
+      if ((_search.query && _selectedStatusVector.IsEmpty()) ||
+          _mySelectMode || (_markDeletedItems && _thereAreDeletedItems))
         return OnCustomDraw((LPNMLVCUSTOMDRAW)header, result);
       break;
     }
@@ -704,6 +709,34 @@ bool CPanel::OnCustomDraw(LPNMLVCUSTOMDRAW lplvcd, LRESULT &result)
   switch (lplvcd->nmcd.dwDrawStage)
   {
   case CDDS_PREPAINT :
+    // ListView caches LVN_GETEMPTYMARKUP even after leaving search.
+    // Draw only the empty search body, leaving the header and ordinary lists alone.
+    if (_search.query && _selectedStatusVector.IsEmpty())
+    {
+      HWND list = _listView;
+      RECT area = {}, header = {};
+      ::GetClientRect(list, &area);
+      HWND columns = ListView_GetHeader(list);
+      if (columns && ::IsWindowVisible(columns) && ::GetWindowRect(columns, &header))
+        area.top = header.bottom - header.top;
+      HDC dc = lplvcd->nmcd.hdc;
+      const int saved = ::SaveDC(dc);
+      if (!saved) return false;
+      ::FillRect(dc, &area, ::GetSysColorBrush(COLOR_WINDOW));
+      ::SelectObject(dc, (HFONT)::SendMessageW(list, WM_GETFONT, 0, 0));
+      ::SetBkMode(dc, TRANSPARENT);
+      ::SetTextColor(dc, ::GetSysColor(COLOR_WINDOWTEXT));
+      const wchar_t *notice = SearchNotice();
+      const UINT flags = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX;
+      RECT bounds = area;
+      const int height = ::DrawTextW(dc, notice, -1, &bounds, flags | DT_CALCRECT);
+      if (height < area.bottom - area.top)
+        area.top += (area.bottom - area.top - height) / 2;
+      ::DrawTextW(dc, notice, -1, &area, flags);
+      ::RestoreDC(dc, saved);
+      result = CDRF_SKIPDEFAULT;
+      return true;
+    }
     result = CDRF_NOTIFYITEMDRAW;
     return true;
     
@@ -773,6 +806,12 @@ void CPanel::Refresh_StatusBar()
   CRecordVector<UInt32> indices;
   Get_ItemIndices_Operated(indices);
 
+  if (_search.query)
+  {
+    _search.selectedCount=indices.Size();
+    UpdateSearchStatus();
+  }
+  else
   {
     UString s;
     s.Add_UInt32(indices.Size());

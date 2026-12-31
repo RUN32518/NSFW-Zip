@@ -20,9 +20,9 @@ try {
     $env:NSFW_TEST_PORTABLE = '1'
     $env:CL = '/DNSFWZIP_PORTABLE'
     $probe = 'shell-layout-portable'
+    & $env:ComSpec /d /c ('call "' + $vars + '" && cl /nologo /EHsc /utf-8 /Fo:build\'+$probe+'.obj /Fe:build\'+$probe+'.exe tests\shell-layout.cpp shell32.lib user32.lib ole32.lib uuid.lib')
+    if ($LASTEXITCODE) { throw 'Shell probe compilation failed' }
     if (!$Faults) {
-        & $env:ComSpec /d /c ('call "' + $vars + '" && cl /nologo /EHsc /utf-8 /Fo:build\'+$probe+'.obj /Fe:build\'+$probe+'.exe tests\shell-layout.cpp shell32.lib user32.lib ole32.lib uuid.lib')
-        if ($LASTEXITCODE) { throw 'Shell probe compilation failed' }
         python -X utf8 tests/test-batch.py
     } else {
         $work = "$root\build\faults-$([guid]::NewGuid().ToString('N'))"
@@ -61,6 +61,16 @@ try {
         [IO.File]::WriteAllText("$to\BatchView.cpp",$view)
         $f=[IO.File]::ReadAllText("$from\PlannedExtract.cpp").Replace('      Disk now(e.output);','      if (e.output.find(L"full_disk")!=wstring::npos) { SetLastError(ERROR_DISK_FULL); SystemError(e.output); } Disk now(e.output);')
         if (!$f.Contains('full_disk')) { throw 'Disk injection failed' }
+        # A separate writer takes the original path just before restoration.
+        $restore='    if (!Rename(original,entry.output)) return false;'
+        $occupied=@'
+    if (entry.output.find(L"final-recovery")!=wstring::npos) {
+      HANDLE h=CreateFileW(entry.output.c_str(),GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
+      if (h!=INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+'@
+        if (!$f.Contains($restore)) { throw 'Recovery injection failed' }
+        $f=$f.Replace($restore,$occupied+[Environment]::NewLine+$restore)
         [IO.File]::WriteAllText("$to\PlannedExtract.cpp",$f)
         Push-Location $to
         try {

@@ -13,6 +13,7 @@
 #endif
 
 #include "../../../../C/Alloc.h"
+#include "Desktop.h"
 
 #include "../../../Common/Defs.h"
 #include "../../../Common/MyCom.h"
@@ -174,6 +175,7 @@ struct CTempFileInfo
 struct CFolderLink: public CTempFileInfo
 {
   UInt32 Encoding = 0, AutomaticEncoding = 0;
+  UInt32 PasswordCP = 0;
   AStringVector NameSamples;
   bool IsVirtual; // == true (if archive was open via IInStream):
                   //    archive was open from another archive,
@@ -189,6 +191,13 @@ struct CFolderLink: public CTempFileInfo
   CByteBuffer ZoneBuf; // ZoneBuf for virtaul stream (IsVirtual)
 
   CFolderLink(): IsVirtual(false), UsePassword(false) {}
+  NDesk::PasswordContext GetPasswordContext() const
+  {
+    NDesk::PasswordContext context;
+    context.path = VirtualPath.IsEmpty() ? fs2us(FilePath) : VirtualPath;
+    context.cp = PasswordCP;
+    return context;
+  }
   bool WasChanged_from_FolderLink(const NWindows::NFile::NFind::CFileInfo &newFileInfo) const
   {
     // we call it, if we have two real files.
@@ -244,6 +253,8 @@ public:
   CPanel *_panel;
   LRESULT OnMessage(UINT message, WPARAM wParam, LPARAM lParam);
 };
+
+class CAgentFolder;
 
 struct CSelectedState
 {
@@ -379,6 +390,7 @@ private:
   void StopThumbnails(bool retain=false);
   void UpdateThumbnails();
   int ThumbnailIcon(unsigned index);
+  void ThumbnailTip(NMLVGETINFOTIPW &tip);
   void UnlockThumbnails();
 
 public:
@@ -460,23 +472,53 @@ public:
   // CMyComboBox _headerComboBox;
   CMyComboBoxEdit _comboBoxEdit;
   NWindows::NControl::CStatusBar _statusBar;
+  bool _archiveNoticeVisible = false;
+  void ShowArchiveNotice(const wchar_t *text);
+  void ClearArchiveNotice();
   // NWindows::NControl::CStatusBar _statusBar2;
 
   CBoolVector _selectedStatusVector;
   CSelectedState _selectedState;
   struct SearchBar {
     HWND query=NULL, type=NULL, recursive=NULL, locate=NULL, close=NULL;
-    CSelectedState saved;
-    POINT origin={};
+    CMyComPtr<IFolderFolder> source;
+    CRecordVector<unsigned> matches;
+    UStringVector terms;
+    unsigned scan=0;
+    int filter=0;
+    bool includeSubfolders=true;
+    bool compactTypes=false;
+    bool composing=false, pending=false;
+    bool emptyFolder=false;
+    unsigned selectedCount=0;
+    DWORD edited=0, due=0;
+    CRecordVector<UInt64> selected;
+    UInt64 focused=(UInt64)-1;
+    bool selectFocused=false;
+    int position=-1;
+    int anchorRow=-1;
+    unsigned anchorItem=kParentIndex;
+    RECT anchorRect={};
+    int columnWidth=0;
+    unsigned zoom=0;
     bool flat=false;
     UInt32 mode=0;
   } _search;
-  void HideSearch();
+  static UInt64 SearchItemKey(const CAgentFolder &folder, unsigned index);
+  void SaveSearchPosition();
+  void RestoreSearchPosition();
+  void HideSearch(bool restoring = false);
   void CloseSearch(bool locate);
-  void FilterSearch();
+  static LRESULT CALLBACK SearchEditProc(HWND,UINT,WPARAM,LPARAM,UINT_PTR,DWORD_PTR);
+  const wchar_t *SearchNotice() const;
+  void UpdateSearchStatus();
+  void SetStatusParts(int firstWidth=0);
+  void QueueSearch(bool immediate);
+  bool CollectSearch(CAgentFolder &source,bool sliced);
+  HRESULT LoadSearchItems(bool prepared);
   int LayoutSearch(int width,int top,int unit);
   bool SearchCommand(unsigned code,HWND control);
-  void RefreshSearch();
+  void RefreshSearch(bool timer=false);
 
   UString _currentFolderPrefix;
   
@@ -566,7 +608,8 @@ public:
   void SetNewFolder(IFolderFolder *newFolder);
   void GetSelectedNames(UStringVector &selectedNames);
   void SaveSelectedState(CSelectedState &s);
-  HRESULT RefreshListCtrl(const CSelectedState &s, bool replacingArchive = false);
+  HRESULT RefreshListCtrl(const CSelectedState &s, bool replacingArchive = false,
+      const CAgentFolder *restoreSearch = NULL, bool preparedSearch = false);
   HRESULT RefreshListCtrl_SaveFocused(bool onTimer = false);
 
   // UInt32 GetItem_Attrib(UInt32 itemIndex) const;
@@ -662,7 +705,8 @@ public:
   void SetExtendedStyle()
   {
     if (_listView)
-      _listView.SetExtendedListViewStyle(_exStyle);
+      _listView.SetExtendedListViewStyle(_exStyle |
+          (_thumbs && _listViewMode==0 && !_parentFolders.IsEmpty() ? LVS_EX_INFOTIP : 0));
   }
 
   void SetSortRawStatus();
@@ -921,7 +965,8 @@ public:
   void OpenItemInArchive(unsigned index, bool tryInternal, bool tryExternal,
       bool editMode, bool useEditor, const wchar_t *type = NULL);
   
-  HRESULT OnOpenItemChanged(UInt32 index, const wchar_t *fullFilePath, bool usePassword, const UString &password);
+  HRESULT OnOpenItemChanged(UInt32 index, const wchar_t *fullFilePath, bool usePassword,
+      const UString &password, const NDesk::PasswordContext &context);
   LRESULT OnOpenItemChanged(LPARAM lParam);
 
   bool IsVirus_Message(const UString &name);

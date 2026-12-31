@@ -6,12 +6,14 @@
 
 #include "../../../Windows/Control/Dialog.h"
 #include "../../../Windows/Control/Edit.h"
+#include "../../../Common/MyBuffer.h"
 
 #include "PasswordDialogRes.h"
 
 class CPasswordDialog: public NWindows::NControl::CModalDialog
 {
   NWindows::NControl::CEdit _passwordEdit;
+  CByteBuffer _vaultVersion;
 
   virtual void OnOK() Z7_override;
   virtual bool OnInit() Z7_override;
